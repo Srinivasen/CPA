@@ -345,11 +345,152 @@ async function savePairedTarget() {
   }
 }
 
+/* --- 6. Strict Command Validation + Identity Pinning --- */
+function validateAndParseCommand(rawCmd) {
+  if (typeof rawCmd !== "string" || rawCmd.length < 15 || rawCmd.length > 512) {
+    throw new Error("Payload length out of bounds");
+  }
+  const parts = rawCmd.split("|");
+  if (parts.length !== 5) {
+    throw new Error("Malformed schema: expected exactly 5 pipe-delimited fields");
+  }
+
+  const cmdId = parts.at(0);
+  const reqId = parts.at(1);
+  const tsStr = parts.at(2);
+  const ctrlId = parts.at(3);
+  const tgtId = parts.at(4);
+
+  if (!/^[A-Za-z0-9_-]{1,16}$/.test(cmdId)) throw new Error("Invalid COMMAND ID format");
+  if (!/^[A-Za-z0-9!@#$%^&*_-]{4,24}$/.test(reqId)) throw new Error("Invalid REQUEST_ID format");
+  if (!/^\d{13}$/.test(tsStr)) throw new Error("TIMESTAMP must be a 13-digit millisecond integer");
+
+  const tsMillis = Number(tsStr);
+  if (Math.abs(Date.now() - tsMillis) > MAX_CLOCK_SKEW_MS) {
+    throw new Error("Command timestamp outside allowed 5-minute freshness window");
+  }
+
+  if (!activeIdentity || ctrlId !== activeIdentity.id) {
+    throw new Error("CONTROLLER_ID mismatch: URL says '" + ctrlId + "', vault is '" + (activeIdentity ? activeIdentity.id : "none") + "'");
+  }
+  if (!pairedTarget || tgtId !== pairedTarget.id) {
+    throw new Error("TARGET_ID mismatch: URL says '" + tgtId + "', paired target is '" + (pairedTarget ? pairedTarget.id : "none") + "'");
+  }
+
+  return { cmdId: cmdId, reqId: reqId, tsMillis: tsMillis, ctrlId: ctrlId, tgtId: tgtId };
+}
+
+/* --- 7. URL Command Handler, Scrubbing & Crypto Dispatch --- */
+async function processUrlCommand() {
+  const hash = window.location.hash;
+  if (!hash.startsWith("#cmd=")) return;
+
+  const cmdPlain = decodeURIComponent(hash.slice(5));
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+
+  const card = document.getElementById("dispatchCard");
+  card.style.display = "block";
+  const metaEl = document.getElementById("validationMeta");
+  const wireEl = document.getElementById("wirePacket");
+
+  try {
+    const parsed = validateAndParseCommand(cmdPlain);
+    metaEl.style.color = "var(--ok)";
+    metaEl.textContent = "Verified Cmd [" + parsed.cmdId + "] | Req: " + parsed.reqId + " | " + parsed.ctrlId + " -> " + parsed.tgtId;
+
+    const enc = new TextEncoder();
+    const headerPrefix = "V1." + activeIdentity.id + "." + pairedTarget.id;
+
+    const targetPubUncompressed = decompressP256Hex(pairedTarget.ecdhPub);
+    const targetEcdhPubKey = await crypto.subtle.importKey(
+      "raw",
+      targetPubUncompressed,
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      new Array()
+    );
+
+    const sharedBits = await crypto.subtle.deriveBits(
+      { name: "ECDH", public: targetEcdhPubKey },
+      activeIdentity.ecdhKeyPair.privateKey,
+      256
+    );
+
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const hkdfBaseKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: iv, info: enc.encode("SMS-CMD-V1") },
+      hkdfBaseKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt"]
+    );
+
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: iv, additionalData: enc.encode(headerPrefix) },
+      aesKey,
+      enc.encode(cmdPlain)
+    );
+    const cipherBytes = new Uint8Array(cipherBuf);
+
+    const hdrBytes = enc.encode(headerPrefix);
+    const toSign = new Uint8Array(hdrBytes.length + iv.length + cipherBytes.length);
+    toSign.set(hdrBytes, 0);
+    toSign.set(iv, hdrBytes.length);
+    toSign.set(cipherBytes, hdrBytes.length + iv.length);
+
+    const sigBuf = await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      activeIdentity.signKeyPair.privateKey,
+      toSign
+    );
+    const sigBytes = new Uint8Array(sigBuf);
+
+    const packed = new Uint8Array(iv.length + cipherBytes.length + sigBytes.length);
+    packed.set(iv, 0);
+    packed.set(cipherBytes, iv.length);
+    packed.set(sigBytes, iv.length + cipherBytes.length);
+
+    lastGeneratedPacket = headerPrefix + "." + toBase64Url(packed);
+    wireEl.textContent = lastGeneratedPacket;
+
+    setTimeout(function() {
+      lastGeneratedPacket = "";
+      wireEl.textContent = "[CLEARED FROM MEMORY FOR SECURITY]";
+    }, 60000);
+
+  } catch (e) {
+    metaEl.style.color = "var(--err)";
+    metaEl.textContent = "VALIDATION / CRYPTO REJECTED";
+    wireEl.textContent = "ERROR: " + e.message;
+  }
+}
+
+function sendViaSMS() {
+  if (!lastGeneratedPacket) return;
+  const num = pairedTarget && pairedTarget.phone ? pairedTarget.phone : "";
+  window.location.href = "sms:" + encodeURIComponent(num) + "?&body=" + encodeURIComponent(lastGeneratedPacket);
+}
+
+function sendViaWhatsApp() {
+  if (!lastGeneratedPacket) return;
+  const rawPhone = pairedTarget && pairedTarget.phone ? pairedTarget.phone : "";
+  const phoneNumber = rawPhone.replace(/[^0-9]/g, "");
+  const base = phoneNumber ? "https://wa.me" + phoneNumber + "?text=" : "https://wa.me";
+  window.location.href = base + encodeURIComponent(lastGeneratedPacket);
+}
+
 async function startQRScanner() {
   alert("Scanner will be added in Phase 3.");
 }
 
-function copyWirePacket() {}
+function copyWirePacket() {
+  if (!lastGeneratedPacket) return;
+  navigator.clipboard.writeText(lastGeneratedPacket);
+  document.getElementById("wirePacket").textContent = "[COPIED & CLEARED]";
+  lastGeneratedPacket = "";
+}
+
 
 function copyPublicBundle() {
   navigator.clipboard.writeText(document.getElementById("pubBundle").textContent);
@@ -365,6 +506,7 @@ window.addEventListener("error", function(ev) {
     await initSW();
     await initIdentity();
     await loadPairedTarget();
+    await processUrlCommand();
   } catch (e) {
     document.getElementById("auditLog").textContent = "INIT ERROR: " + e.message;
   }
