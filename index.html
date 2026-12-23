@@ -205,11 +205,20 @@ async function deriveDeviceId(signPubRaw, ecdhPubRaw) {
 async function initIdentity() {
   let rec = await dbGet("identity_v2");
   if (!rec) {
-    const signKP = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
-    const ecdhKP = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+    const signKP = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["sign", "verify"]
+    );
+    const ecdhKP = await crypto.subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      ["deriveBits"]
+    );
     const signRaw = await crypto.subtle.exportKey("raw", signKP.publicKey);
     const ecdhRaw = await crypto.subtle.exportKey("raw", ecdhKP.publicKey);
     const id = await deriveDeviceId(signRaw, ecdhRaw);
+
     rec = {
       id: id,
       signKeyPair: signKP,
@@ -221,8 +230,7 @@ async function initIdentity() {
   }
   activeIdentity = rec;
   document.getElementById("deviceId").textContent = rec.id;
-  
-  /* Authenticate Key Binding: Sign "PAIR-V1|||" with ECDSA P-256 (IEEE P1363 64-byte r||s) */
+
   const enc = new TextEncoder();
   const bindingStatement = "PAIR-V1|" + rec.id + "|" + rec.signPubComp + "|" + rec.ecdhPubComp;
   const sigBuf = await crypto.subtle.sign(
@@ -231,6 +239,7 @@ async function initIdentity() {
     enc.encode(bindingStatement)
   );
   const sigB64Url = toBase64Url(new Uint8Array(sigBuf));
+
   const pubObj = {
     v: 1,
     id: rec.id,
@@ -240,19 +249,19 @@ async function initIdentity() {
   };
   const compactJson = JSON.stringify(pubObj);
   document.getElementById("pubBundle").textContent = JSON.stringify(pubObj, null, 2);
-  renderQRCode(document.getElementById("qrCanvas"), compactJson);
-  
-  /* Audit Browser-Managed Non-Exportable CryptoKeys */
+
+  if (typeof renderQRCode === "function") {
+    renderQRCode(document.getElementById("qrCanvas"), compactJson);
+  }
+
   const logs = new Array();
   const checks = [
     ["ECDSA Signing Key", rec.signKeyPair.privateKey],
     ["ECDH Agreement Key", rec.ecdhKeyPair.privateKey]
   ];
-  
   for (let i = 0; i < checks.length; i++) {
-    const label = checks[i][0];
-    const key = checks[i][1];
-    
+    const label = checks[i].at(0);
+    const key = checks[i].at(1);
     try {
       await crypto.subtle.exportKey("jwk", key);
       logs.push("[FAIL] " + label + " was exported!");
@@ -263,11 +272,10 @@ async function initIdentity() {
   document.getElementById("auditLog").textContent = logs.join("\n");
 }
 
-/* --- 5. Authenticated Target Pairing (Verifies Target ECDSA Key Binding) --- */
+/* --- 5. Authenticated Target Pairing --- */
 async function loadPairedTarget() {
   pairedTarget = await dbGet("paired_target_v2");
   const badge = document.getElementById("pairedStatus");
-  
   if (pairedTarget) {
     badge.textContent = "Verified & Paired: " + pairedTarget.id;
     badge.className = "badge badge-ok";
@@ -286,12 +294,17 @@ async function savePairedTarget() {
   try {
     const phone = document.getElementById("targetPhone").value.trim();
     const parsed = JSON.parse(document.getElementById("targetJsonInput").value.trim());
-    if (!parsed.id || !/^[A-Za-z0-9_-]{2,16}$/.test(parsed.id)) throw new Error("Invalid Target ID");
-    if (!parsed.signPub || !parsed.ecdhPub || !parsed.sig) throw new Error("Missing signPub, ecdhPub, or binding signature");
-  
-    /* Cryptographically verify that Target's signPub actually signed its ecdhPub */
+
+    if (!parsed.id || !/^[A-Za-z0-9_-]{2,16}$/.test(parsed.id)) {
+      throw new Error("Invalid Target ID");
+    }
+    if (!parsed.signPub || !parsed.ecdhPub || !parsed.sig) {
+      throw new Error("Missing signPub, ecdhPub, or binding signature");
+    }
+
     const targetSignPubRaw = decompressP256Hex(parsed.signPub);
-    decompressP256Hex(parsed.ecdhPub); // Validate curve point
+    decompressP256Hex(parsed.ecdhPub);
+
     const targetVerifyKey = await crypto.subtle.importKey(
       "raw",
       targetSignPubRaw,
@@ -299,18 +312,24 @@ async function savePairedTarget() {
       false,
       ["verify"]
     );
+
     const expectedStatement = "PAIR-V1|" + parsed.id + "|" + parsed.signPub + "|" + parsed.ecdhPub;
     const sigBytes = fromBase64Url(parsed.sig);
-    if (sigBytes.length !== 64) throw new Error("Signature must be 64-byte IEEE P1363 format");
+    if (sigBytes.length !== 64) {
+      throw new Error("Signature must be 64-byte IEEE P1363 format");
+    }
+
     const isAuthentic = await crypto.subtle.verify(
       { name: "ECDSA", hash: "SHA-256" },
       targetVerifyKey,
       sigBytes,
       new TextEncoder().encode(expectedStatement)
     );
+
     if (!isAuthentic) {
       throw new Error("SECURITY REJECT: Target ECDSA key-binding signature is INVALID!");
     }
+
     pairedTarget = {
       id: parsed.id,
       signPub: parsed.signPub,
@@ -318,7 +337,6 @@ async function savePairedTarget() {
       sig: parsed.sig,
       phone: phone
     };
-
     await dbSet("paired_target_v2", pairedTarget);
     await loadPairedTarget();
     alert("Target " + pairedTarget.id + " signature verified & paired!");
