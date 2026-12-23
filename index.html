@@ -69,7 +69,7 @@
   <div class="card">
     <h2>2. Signed Controller Identity Bundle</h2>
     <div style="text-align:center;">
-      <div id="qrBox"><canvas id="qrCanvas" width="220" height="220"></canvas></div>
+      <div id="qrBox"><div id="qrBox"><div id="qrCanvas"></div></div></div>
     </div>
     <pre id="pubBundle">Loading...</pre>
     <button class="secondary" onclick="copyPublicBundle()">Copy Signed Controller Bundle</button>
@@ -81,6 +81,7 @@
     <pre id="auditLog">Checking...</pre>
   </div>
 
+<script src="https://cloudflare.com"></script>
 <script>
 const DB_NAME = "SMS_P256_Vault_V2";
 const STORE_NAME = "keys";
@@ -476,13 +477,56 @@ function sendViaWhatsApp() {
   if (!lastGeneratedPacket) return;
   const rawPhone = pairedTarget && pairedTarget.phone ? pairedTarget.phone : "";
   const phoneNumber = rawPhone.replace(/[^0-9]/g, "");
-  const base = phoneNumber ? "https://wa.me" + phoneNumber + "?text=" : "https://wa.me";
+  const base = phoneNumber 
+    ? "https://wa.me/" + phoneNumber + "?text=" 
+    : "https://wa.me/";
   window.location.href = base + encodeURIComponent(lastGeneratedPacket);
 }
 
-async function startQRScanner() {
-  alert("Scanner will be added in Phase 3.");
+function renderQRCode(el, text) {
+  if (!el || typeof QRCode === "undefined") return;
+  el.innerHTML = "";
+  new QRCode(el, {
+    text: text,
+    width: 220,
+    height: 220,
+    colorDark: "#0f172a",
+    colorLight: "#ffffff",
+    correctLevel: QRCode.CorrectLevel.M
+  });
 }
+
+async function startQRScanner() {
+  const video = document.getElementById("qrVideo");
+  if (!("BarcodeDetector" in window)) {
+    alert("Camera QR scanning requires BarcodeDetector. Paste the Android Target JSON bundle directly into the box above.");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    video.srcObject = stream;
+    video.style.display = "block";
+    await video.play();
+    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+    const scanLoop = async function() {
+      if (video.style.display === "none") return;
+      const codes = await detector.detect(video);
+      if (codes.length > 0) {
+        document.getElementById("targetJsonInput").value = codes.at(0).rawValue;
+        stream.getTracks().forEach(function(t) { t.stop(); });
+        video.style.display = "none";
+        await savePairedTarget();
+        return;
+      }
+      requestAnimationFrame(scanLoop);
+    };
+    scanLoop();
+  } catch (e) {
+    alert("Camera error: " + e.message);
+  }
+}
+
+window.addEventListener("hashchange", processUrlCommand);
 
 function copyWirePacket() {
   if (!lastGeneratedPacket) return;
