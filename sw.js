@@ -3,7 +3,7 @@ const CACHE_NAME = "cp-vault-v1";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const urls = ["./", "./index.html"];
+      const urls = ["./", "./index.html", "./manifest.json"];
       for (const u of urls) {
         try {
           const res = await fetch(u, { cache: "reload" });
