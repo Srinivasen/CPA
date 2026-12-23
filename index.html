@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>P-256 SMS Controller Vault</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; --err: #ef4444; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; line-height: 1.5; }
+    .card { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 14px; border: 1px solid #334155; }
+    h1 { font-size: 1.2rem; margin: 0 0 8px 0; color: var(--accent); }
+    h2 { font-size: 0.95rem; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }
+    .badge-ok { background: rgba(34,197,94,0.15); color: var(--ok); border: 1px solid rgba(34,197,94,0.4); }
+    .badge-warn { background: rgba(239,68,68,0.15); color: var(--err); border: 1px solid rgba(239,68,68,0.4); }
+    .id-box { font-size: 1.8rem; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ok); letter-spacing: 0.08em; margin: 6px 0; }
+    pre { background: #020617; padding: 10px; border-radius: 8px; overflow-x: auto; font-size: 0.78rem; color: #e2e8f0; border: 1px solid #1e293b; white-space: pre-wrap; word-break: break-all; }
+    button { background: var(--accent); color: #0f172a; border: none; padding: 10px 14px; border-radius: 8px; font-weight: 700; font-size: 0.9rem; cursor: pointer; width: 100%; margin-top: 6px; }
+    button.secondary { background: #334155; color: var(--text); }
+    .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <h1>P-256 Hardware/Browser Vault</h1>
+    <div class="row">
+      <span>Secure Context (HTTPS):</span>
+      <span id="httpsStatus" class="badge">Checking...</span>
+    </div>
+    <div class="row">
+      <span>Offline Service Worker:</span>
+      <span id="swStatus" class="badge">Registering...</span>
+    </div>
+    <div class="row">
+      <span>Key Lifecycle Status:</span>
+      <span id="keyLifecycle" class="badge">Initializing...</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>1. Deterministic Device Identity</h2>
+    <div class="id-box" id="deviceId">--------</div>
+    <div style="font-size: 0.8rem; color: var(--muted);">
+      Derived deterministically via <code>SHA-256(ECDSA_Pub || ECDH_Pub)</code>. Persists identically across all runs.
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Public Identity Bundle (Safe to Share)</h2>
+    <pre id="pubBundle">Generating keys...</pre>
+    <button onclick="copyPublicBundle()">Copy Public Identity JSON</button>
+  </div>
+
+  <div class="card">
+    <h2>3. Non-Exportability Security Audit</h2>
+    <div style="font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;">
+      Attempts <code>crypto.subtle.exportKey("jwk", privateKey)</code> on both P-256 private keys to prove the browser blocks private key extraction:
+    </div>
+    <pre id="auditLog">Running audit...</pre>
+    <button class="secondary" onclick="runSecurityAudit()">Re-Run Private Key Export Audit</button>
+  </div>
+
+<script>
+const DB_NAME = "SMS_P256_Vault";
+const STORE_NAME = "keys";
+let activeIdentity = null;
+
+async function initServiceWorker() {
+  const httpsEl = document.getElementById("httpsStatus");
+  const swEl = document.getElementById("swStatus");
+
+  if (window.isSecureContext) {
+    httpsEl.textContent = "ACTIVE (Secure)";
+    httpsEl.className = "badge badge-ok";
+  } else {
+    httpsEl.textContent = "INSECURE (Needs HTTPS)";
+    httpsEl.className = "badge badge-warn";
+    swEl.textContent = "Blocked";
+    swEl.className = "badge badge-warn";
+    return;
+  }
+
+  if ("serviceWorker" in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.register("./sw.js");
+      swEl.textContent = reg.active ? "CACHED & OFFLINE READY" : "REGISTERED";
+      swEl.className = "badge badge-ok";
+    } catch (e) {
+      swEl.textContent = "ERR: " + e.message;
+      swEl.className = "badge badge-warn";
+    }
+  }
+}
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE_NAME);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbGet(key) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const req = tx.objectStore(STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbSet(key, val) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).put(val, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function compressP256Raw(rawBuffer) {
+  const bytes = new Uint8Array(rawBuffer);
+  const x = bytes.slice(1, 33);
+  const yLastByte = bytes[64];
+  const prefix = (yLastByte % 2 === 0) ? "02" : "03";
+  const xHex = Array.from(x).map(b => b.toString(16).padStart(2, "0")).join("");
+  return prefix + xHex;
+}
+
+async function deriveDeviceId(signPubRaw, ecdhPubRaw) {
+  const combined = new Uint8Array(signPubRaw.byteLength + ecdhPubRaw.byteLength);
+  combined.set(new Uint8Array(signPubRaw), 0);
+  combined.set(new Uint8Array(ecdhPubRaw), signPubRaw.byteLength);
+
+  const hashBuffer = await crypto.subtle.digest("SHA-256", combined);
+  const hashBytes = new Uint8Array(hashBuffer);
+  const hex4 = Array.from(hashBytes.slice(0, 2))
+    .map(b => b.toString(16).padStart(2, "0").toUpperCase())
+    .join("");
+  return "C-" + hex4;
+}
+
+async function loadOrCreateIdentity() {
+  const lifecycleEl = document.getElementById("keyLifecycle");
+  let record = await dbGet("identity_v1");
+
+  if (!record) {
+    const signKeyPair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["sign", "verify"]
+    );
+
+    const ecdhKeyPair = await crypto.subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      ["deriveBits"]
+    );
+
+    const signPubRaw = await crypto.subtle.exportKey("raw", signKeyPair.publicKey);
+    const ecdhPubRaw = await crypto.subtle.exportKey("raw", ecdhKeyPair.publicKey);
+    const deviceId = await deriveDeviceId(signPubRaw, ecdhPubRaw);
+
+    record = {
+      id: deviceId,
+      signKeyPair: signKeyPair,
+      ecdhKeyPair: ecdhKeyPair,
+      signPubComp: compressP256Raw(signPubRaw),
+      ecdhPubComp: compressP256Raw(ecdhPubRaw),
+      createdAt: new Date().toISOString()
+    };
+
+    await dbSet("identity_v1", record);
+    lifecycleEl.textContent = "RUN 1: GENERATED NEW IDENTITY";
+    lifecycleEl.className = "badge badge-ok";
+  } else {
+    lifecycleEl.textContent = "RUN 2+: RETRIEVED EXISTING IDENTITY";
+    lifecycleEl.className = "badge badge-ok";
+  }
+
+  activeIdentity = record;
+  document.getElementById("deviceId").textContent = record.id;
+
+  const publicPayload = {
+    id: record.id,
+    curve: "P-256",
+    signPub: record.signPubComp,
+    ecdhPub: record.ecdhPubComp
+  };
+  document.getElementById("pubBundle").textContent = JSON.stringify(publicPayload, null, 2);
+
+  await runSecurityAudit();
+}
+
+async function runSecurityAudit() {
+  if (!activeIdentity) return;
+  const logs = [];
+
+  try {
+    await crypto.subtle.exportKey("jwk", activeIdentity.signKeyPair.privateKey);
+    logs.push("[FAIL] ECDSA Private Key was exported!");
+  } catch (err) {
+    logs.push("[PASS] ECDSA Private Key Blocked: " + err.name + " (" + err.message + ")");
+  }
+
+  try {
+    await crypto.subtle.exportKey("jwk", activeIdentity.ecdhKeyPair.privateKey);
+    logs.push("[FAIL] ECDH Private Key was exported!");
+  } catch (err) {
+    logs.push("[PASS] ECDH Private Key Blocked: " + err.name + " (" + err.message + ")");
+  }
+
+  logs.push("[INFO] signKeyPair.privateKey.extractable = " + activeIdentity.signKeyPair.privateKey.extractable);
+  logs.push("[INFO] ecdhKeyPair.privateKey.extractable = " + activeIdentity.ecdhKeyPair.privateKey.extractable);
+
+  document.getElementById("auditLog").textContent = logs.join("\n");
+}
+
+function copyPublicBundle() {
+  const text = document.getElementById("pubBundle").textContent;
+  navigator.clipboard.writeText(text);
+  alert("Public identity copied!");
+}
+
+(async () => {
+  await initServiceWorker();
+  await loadOrCreateIdentity();
+})();
+</script>
+</body>
+</html>
