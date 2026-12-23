@@ -1,13 +1,18 @@
-const CACHE_NAME = "cp-vault-v1";
+const CACHE_NAME = "cp-vault-v1.3";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const urls = ["./", "./index.html", "./manifest.json"];
-      for (const u of urls) {
+      const urls = [
+        "./",
+        "./index.html",
+        "./manifest.json",
+        "./sw.js"
+      ];
+      for (let i = 0; i < urls.length; i++) {
         try {
-          const res = await fetch(u, { cache: "reload" });
-          if (res.ok) await cache.put(u, res);
+          const res = await fetch(urls[i], { cache: "reload" });
+          if (res.ok) await cache.put(urls[i], res);
         } catch (e) {}
       }
     })
@@ -26,7 +31,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   event.respondWith(
-    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
+    caches.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request)
         .then((res) => {
