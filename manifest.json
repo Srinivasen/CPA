@@ -1,9 +1,17 @@
 {
-  "name": "SMS P-256 Vault",
-  "short_name": "SMS Vault",
+  "name": "Care Ping Vault",
+  "short_name": "CP Vault",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "background_color": "#0f172a",
-  "theme_color": "#0f172a"
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%230f172a'/%3E%3Cpath d='M64 24L32 38v26c0 22.5 13.6 43.4 32 50 18.4-6.6 32-27.5 32-50V38L64 24z' fill='none' stroke='%2338bdf8' stroke-width='8'/%3E%3Ccircle cx='64' cy='62' r='10' fill='%2322c55e'/%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
 }
