@@ -3,234 +3,761 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>P-256 SMS Controller Vault</title>
+  <title>P-256 Controller Vault</title>
   <link rel="manifest" href="./manifest.json" />
   <style>
-    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; --err: #ef4444; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; line-height: 1.5; }
-    .card { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 14px; border: 1px solid #334155; }
-    h1 { font-size: 1.2rem; margin: 0 0 8px 0; color: var(--accent); }
-    h2 { font-size: 0.95rem; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-    .badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; --err: #ef4444; --wa: #25d366; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 14px; line-height: 1.45; }
+    .card { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 12px; border: 1px solid #334155; }
+    h1 { font-size: 1.15rem; margin: 0 0 8px 0; color: var(--accent); }
+    h2 { font-size: 0.85rem; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; }
     .badge-ok { background: rgba(34,197,94,0.15); color: var(--ok); border: 1px solid rgba(34,197,94,0.4); }
     .badge-warn { background: rgba(239,68,68,0.15); color: var(--err); border: 1px solid rgba(239,68,68,0.4); }
-    .id-box { font-size: 1.8rem; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ok); letter-spacing: 0.08em; margin: 6px 0; }
-    pre { background: #020617; padding: 10px; border-radius: 8px; overflow-x: auto; font-size: 0.78rem; color: #e2e8f0; border: 1px solid #1e293b; white-space: pre-wrap; word-break: break-all; }
-    button { background: var(--accent); color: #0f172a; border: none; padding: 10px 14px; border-radius: 8px; font-weight: 700; font-size: 0.9rem; cursor: pointer; width: 100%; margin-top: 6px; }
+    .id-box { font-size: 1.2rem; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ok); letter-spacing: 0.06em; }
+    pre { background: #020617; padding: 10px; border-radius: 8px; overflow-x: auto; font-size: 0.75rem; color: #e2e8f0; border: 1px solid #1e293b; white-space: pre-wrap; word-break: break-all; margin: 6px 0; }
+    input, textarea { width: 100%; box-sizing: border-box; background: #020617; color: var(--text); border: 1px solid #334155; border-radius: 8px; padding: 9px; font-size: 0.85rem; margin-bottom: 8px; font-family: inherit; }
+    button { background: var(--accent); color: #0f172a; border: none; padding: 10px 12px; border-radius: 8px; font-weight: 700; font-size: 0.88rem; cursor: pointer; width: 100%; margin-top: 4px; }
     button.secondary { background: #334155; color: var(--text); }
-    .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 0.85rem; }
+    button.wa { background: var(--wa); color: #052e16; }
+    .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; font-size: 0.82rem; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    video { width: 100%; border-radius: 8px; background: #000; display: none; margin-top: 8px; }
+    #qrBox { background: #fff; padding: 12px; border-radius: 10px; display: inline-block; margin: 8px auto; }
   </style>
 </head>
 <body>
 
-  <div class="card">
-    <h1>P-256 Hardware/Browser Vault</h1>
-    <div class="row">
-      <span>Secure Context (HTTPS):</span>
-      <span id="httpsStatus" class="badge">Checking...</span>
+  <!-- COMMAND DISPATCH CARD -->
+  <div class="card" id="dispatchCard" style="display:none; border-color: var(--accent);">
+    <h2>Validated Command Dispatch</h2>
+    <div id="validationMeta" style="font-size:0.78rem; color:var(--ok); margin-bottom:6px;"></div>
+    <div style="font-size:0.78rem; color:var(--muted);">Signed &amp; Encrypted Wire Packet (ECDSA P1363 64B + AES-256-GCM):</div>
+    <pre id="wirePacket"></pre>
+    <div class="grid2">
+      <button onclick="sendViaSMS()">Send via SMS</button>
+      <button class="wa" onclick="sendViaWhatsApp()">Send via WhatsApp</button>
     </div>
-    <div class="row">
-      <span>Offline Service Worker:</span>
-      <span id="swStatus" class="badge">Registering...</span>
-    </div>
-    <div class="row">
-      <span>Key Lifecycle Status:</span>
-      <span id="keyLifecycle" class="badge">Initializing...</span>
-    </div>
+    <button class="secondary" onclick="copyWirePacket()">Copy Packet &amp; Clear Screen</button>
   </div>
 
+  <!-- VAULT STATUS -->
   <div class="card">
-    <h2>1. Deterministic Device Identity</h2>
-    <div class="id-box" id="deviceId">--------</div>
-    <div style="font-size: 0.8rem; color: var(--muted);">
-      Derived deterministically via <code>SHA-256(ECDSA_Pub || ECDH_Pub)</code>. Persists identically across all runs.
-    </div>
+    <h1>P-256 Controller Vault</h1>
+    <div class="row"><span>Context &amp; Cache:</span><span id="statusBadge" class="badge">Initializing...</span></div>
+    <div class="row"><span>Key Storage Type:</span><span class="badge badge-ok">Browser Non-Exportable CryptoKey</span></div>
+    <div class="row"><span>Controller ID:</span><span class="id-box" id="deviceId">--------</span></div>
+    <div class="row"><span>Authenticated Target:</span><span id="pairedStatus" class="badge badge-warn">Not Paired</span></div>
   </div>
 
+  <!-- TARGET PAIRING (AUTHENTICATED KEY BINDING) -->
   <div class="card">
-    <h2>2. Public Identity Bundle (Safe to Share)</h2>
-    <pre id="pubBundle">Generating keys...</pre>
-    <button onclick="copyPublicBundle()">Copy Public Identity JSON</button>
+    <h2>1. Authenticated Target Pairing</h2>
+    <div style="font-size:0.78rem; color:var(--muted); margin-bottom:6px;">
+      Verifies Target's ECDSA signature over <code>PAIR-V1|id|signPub|ecdhPub</code> before trusting its ECDH key.
+    </div>
+    <input type="tel" id="targetPhone" placeholder="Android Phone Number (e.g. +919876543210)" />
+    <textarea id="targetJsonInput" rows="3" placeholder='Paste Signed Target Bundle JSON: {"id":"T95E","signPub":"02...","ecdhPub":"03...","sig":"..."}'></textarea>
+    <div class="grid2">
+      <button class="secondary" onclick="startQRScanner()">Scan Target QR</button>
+      <button onclick="savePairedTarget()">Verify &amp; Save Target</button>
+    </div>
+    <video id="qrVideo" playsinline></video>
   </div>
 
+  <!-- CONTROLLER SIGNED PAIRING BUNDLE & REAL QR -->
   <div class="card">
-    <h2>3. Non-Exportability Security Audit</h2>
-    <div style="font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;">
-      Attempts <code>crypto.subtle.exportKey("jwk", privateKey)</code> on both P-256 private keys to prove the browser blocks private key extraction:
+    <h2>2. Signed Controller Identity Bundle</h2>
+    <div style="text-align:center;">
+      <div id="qrBox"><canvas id="qrCanvas" width="220" height="220"></canvas></div>
     </div>
-    <pre id="auditLog">Running audit...</pre>
-    <button class="secondary" onclick="runSecurityAudit()">Re-Run Private Key Export Audit</button>
+    <pre id="pubBundle">Loading...</pre>
+    <button class="secondary" onclick="copyPublicBundle()">Copy Signed Controller Bundle</button>
+  </div>
+
+  <!-- NON-EXPORTABILITY AUDIT -->
+  <div class="card">
+    <h2>3. Non-Exportable CryptoKey Audit</h2>
+    <pre id="auditLog">Checking...</pre>
   </div>
 
 <script>
-const DB_NAME = "SMS_P256_Vault";
+const DB_NAME = "SMS_P256_Vault_V2";
 const STORE_NAME = "keys";
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000; // 5 minutes replay/freshness window
 let activeIdentity = null;
+let pairedTarget = null;
+let lastGeneratedPacket = "";
 
-async function initServiceWorker() {
-  const httpsEl = document.getElementById("httpsStatus");
-  const swEl = document.getElementById("swStatus");
-
-  if (window.isSecureContext) {
-    httpsEl.textContent = "ACTIVE (Secure)";
-    httpsEl.className = "badge badge-ok";
-  } else {
-    httpsEl.textContent = "INSECURE (Needs HTTPS)";
-    httpsEl.className = "badge badge-warn";
-    swEl.textContent = "Blocked";
-    swEl.className = "badge badge-warn";
+/* --- 1. Service Worker --- */
+async function initSW() {
+  const badge = document.getElementById("statusBadge");
+  if (!window.isSecureContext) {
+    badge.textContent = "INSECURE (Needs HTTPS)";
+    badge.className = "badge badge-warn";
     return;
   }
-
   if ("serviceWorker" in navigator) {
     try {
       const reg = await navigator.serviceWorker.register("./sw.js");
-      swEl.textContent = reg.active ? "CACHED & OFFLINE READY" : "REGISTERED";
-      swEl.className = "badge badge-ok";
+      badge.textContent = reg.active ? "HTTPS + OFFLINE READY" : "HTTPS + SW REGISTERED";
+      badge.className = "badge badge-ok";
     } catch (e) {
-      swEl.textContent = "ERR: " + e.message;
-      swEl.className = "badge badge-warn";
+      badge.textContent = "SW ERR: " + e.message;
+      badge.className = "badge badge-warn";
     }
   }
 }
 
+/* --- 2. IndexedDB --- */
 function openDB() {
-  return new Promise((resolve, reject) => {
+  return new Promise(function(resolve, reject) {
     const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE_NAME);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onupgradeneeded = function() { req.result.createObjectStore(STORE_NAME); };
+    req.onsuccess = function() { resolve(req.result); };
+    req.onerror = function() { reject(req.error); };
   });
 }
-
-async function dbGet(key) {
+async function dbGet(k) {
   const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly");
-    const req = tx.objectStore(STORE_NAME).get(key);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+  return new Promise(function(res, rej) {
+    const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(k);
+    req.onsuccess = function() { res(req.result); };
+    req.onerror = function() { rej(req.error); };
   });
 }
-
-async function dbSet(key, val) {
+async function dbSet(k, v) {
   const db = await openDB();
-  return new Promise((resolve, reject) => {
+  return new Promise(function(res, rej) {
     const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put(val, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.objectStore(STORE_NAME).put(v, k);
+    tx.oncomplete = function() { res(); };
+    tx.onerror = function() { rej(tx.error); };
   });
+}
+
+/* --- 3. Encoding & P-256 Point Compression/Decompression --- */
+function bufToHex(b) {
+  return Array.from(new Uint8Array(b)).map(function(x) { return x.toString(16).padStart(2, "0"); }).join("");
+}
+function hexToBuf(h) {
+  const out = new Uint8Array(h.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.substr(i * 2, 2), 16);
+  return out;
+}
+function toBase64Url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromBase64Url(str) {
+  let b64 = str.replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4 !== 0) b64 += "=";
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 function compressP256Raw(rawBuffer) {
   const bytes = new Uint8Array(rawBuffer);
-  const x = bytes.slice(1, 33);
-  const yLastByte = bytes[64];
-  const prefix = (yLastByte % 2 === 0) ? "02" : "03";
-  const xHex = Array.from(x).map(b => b.toString(16).padStart(2, "0")).join("");
-  return prefix + xHex;
+  const prefix = (bytes[64] % 2 === 0) ? "02" : "03";
+  return prefix + bufToHex(bytes.slice(1, 33));
+}
+
+function decompressP256Hex(compHex) {
+  if (!/^0[23][0-9a-fA-F]{64}$/.test(compHex)) throw new Error("Invalid compressed P-256 key format");
+  const P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
+  const A = 0xffffffff00000001000000000000000000000000fffffffffffffffffffffffcn;
+  const B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
+  const prefix = compHex.slice(0, 2);
+  const x = BigInt("0x" + compHex.slice(2));
+  const mod = function(a) { return ((a % P) + P) % P; };
+  function powMod(base, exp) {
+    let res = 1n; base = mod(base);
+    while (exp > 0n) {
+      if (exp & 1n) res = mod(res * base);
+      base = mod(base * base); exp >>= 1n;
+    }
+    return res;
+  }
+  const rhs = mod(mod(x * x * x) + mod(A * x) + B);
+  let y = powMod(rhs, (P + 1n) / 4n);
+  const isOdd = (y & 1n) === 1n;
+  if ((prefix === "03" && !isOdd) || (prefix === "02" && isOdd)) y = P - y;
+
+  const out = new Uint8Array(65);
+  out[0] = 0x04;
+  out.set(hexToBuf(x.toString(16).padStart(64, "0")), 1);
+  out.set(hexToBuf(y.toString(16).padStart(64, "0")), 33);
+  return out;
 }
 
 async function deriveDeviceId(signPubRaw, ecdhPubRaw) {
   const combined = new Uint8Array(signPubRaw.byteLength + ecdhPubRaw.byteLength);
   combined.set(new Uint8Array(signPubRaw), 0);
   combined.set(new Uint8Array(ecdhPubRaw), signPubRaw.byteLength);
-
-  const hashBuffer = await crypto.subtle.digest("SHA-256", combined);
-  const hashBytes = new Uint8Array(hashBuffer);
-  const hex4 = Array.from(hashBytes.slice(0, 2))
-    .map(b => b.toString(16).padStart(2, "0").toUpperCase())
-    .join("");
-  return "C-" + hex4;
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", combined));
+  return "C" + bufToHex(hash.slice(0, 2)).toUpperCase(); // e.g., C4A82 (alphanumeric for strict field validation)
 }
 
-async function loadOrCreateIdentity() {
-  const lifecycleEl = document.getElementById("keyLifecycle");
-  let record = await dbGet("identity_v1");
-
-  if (!record) {
-    const signKeyPair = await crypto.subtle.generateKey(
-      { name: "ECDSA", namedCurve: "P-256" },
-      false,
-      ["sign", "verify"]
-    );
-
-    const ecdhKeyPair = await crypto.subtle.generateKey(
-      { name: "ECDH", namedCurve: "P-256" },
-      false,
-      ["deriveBits"]
-    );
-
-    const signPubRaw = await crypto.subtle.exportKey("raw", signKeyPair.publicKey);
-    const ecdhPubRaw = await crypto.subtle.exportKey("raw", ecdhKeyPair.publicKey);
-    const deviceId = await deriveDeviceId(signPubRaw, ecdhPubRaw);
-
-    record = {
-      id: deviceId,
-      signKeyPair: signKeyPair,
-      ecdhKeyPair: ecdhKeyPair,
-      signPubComp: compressP256Raw(signPubRaw),
-      ecdhPubComp: compressP256Raw(ecdhPubRaw),
-      createdAt: new Date().toISOString()
+/* --- 4. Initialize Identity & Sign Public Key Binding --- */
+async function initIdentity() {
+  let rec = await dbGet("identity_v2");
+  if (!rec) {
+    const signKP = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const ecdhKP = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+    const signRaw = await crypto.subtle.exportKey("raw", signKP.publicKey);
+    const ecdhRaw = await crypto.subtle.exportKey("raw", ecdhKP.publicKey);
+    const id = await deriveDeviceId(signRaw, ecdhRaw);
+    rec = {
+      id: id,
+      signKeyPair: signKP,
+      ecdhKeyPair: ecdhKP,
+      signPubComp: compressP256Raw(signRaw),
+      ecdhPubComp: compressP256Raw(ecdhRaw)
     };
-
-    await dbSet("identity_v1", record);
-    lifecycleEl.textContent = "RUN 1: GENERATED NEW IDENTITY";
-    lifecycleEl.className = "badge badge-ok";
-  } else {
-    lifecycleEl.textContent = "RUN 2+: RETRIEVED EXISTING IDENTITY";
-    lifecycleEl.className = "badge badge-ok";
+    await dbSet("identity_v2", rec);
   }
-
-  activeIdentity = record;
-  document.getElementById("deviceId").textContent = record.id;
-
-  const publicPayload = {
-    id: record.id,
-    curve: "P-256",
-    signPub: record.signPubComp,
-    ecdhPub: record.ecdhPubComp
+  activeIdentity = rec;
+  document.getElementById("deviceId").textContent = rec.id;
+  
+  /* Authenticate Key Binding: Sign "PAIR-V1|||" with ECDSA P-256 (IEEE P1363 64-byte r||s) */
+  const enc = new TextEncoder();
+  const bindingStatement = "PAIR-V1|" + rec.id + "|" + rec.signPubComp + "|" + rec.ecdhPubComp;
+  const sigBuf = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    rec.signKeyPair.privateKey,
+    enc.encode(bindingStatement)
+  );
+  const sigB64Url = toBase64Url(new Uint8Array(sigBuf));
+  const pubObj = {
+    v: 1,
+    id: rec.id,
+    signPub: rec.signPubComp,
+    ecdhPub: rec.ecdhPubComp,
+    sig: sigB64Url
   };
-  document.getElementById("pubBundle").textContent = JSON.stringify(publicPayload, null, 2);
-
-  await runSecurityAudit();
-}
-
-async function runSecurityAudit() {
-  if (!activeIdentity) return;
-  const logs = [];
-
-  try {
-    await crypto.subtle.exportKey("jwk", activeIdentity.signKeyPair.privateKey);
-    logs.push("[FAIL] ECDSA Private Key was exported!");
-  } catch (err) {
-    logs.push("[PASS] ECDSA Private Key Blocked: " + err.name + " (" + err.message + ")");
+  const compactJson = JSON.stringify(pubObj);
+  document.getElementById("pubBundle").textContent = JSON.stringify(pubObj, null, 2);
+  renderQRCode(document.getElementById("qrCanvas"), compactJson);
+  
+  /* Audit Browser-Managed Non-Exportable CryptoKeys */
+  const logs = new Array();
+  const checks = [
+    ["ECDSA Signing Key", rec.signKeyPair.privateKey],
+    ["ECDH Agreement Key", rec.ecdhKeyPair.privateKey]
+  ];
+  
+  for (let i = 0; i < checks.length; i++) {
+    const label = checks[i][0];
+    const key = checks[i][1];
+    
+    try {
+      await crypto.subtle.exportKey("jwk", key);
+      logs.push("[FAIL] " + label + " was exported!");
+    } catch (e) {
+      logs.push("[PASS] " + label + " blocked: " + e.name + " (extractable=" + key.extractable + ")");
+    }
   }
-
-  try {
-    await crypto.subtle.exportKey("jwk", activeIdentity.ecdhKeyPair.privateKey);
-    logs.push("[FAIL] ECDH Private Key was exported!");
-  } catch (err) {
-    logs.push("[PASS] ECDH Private Key Blocked: " + err.name + " (" + err.message + ")");
-  }
-
-  logs.push("[INFO] signKeyPair.privateKey.extractable = " + activeIdentity.signKeyPair.privateKey.extractable);
-  logs.push("[INFO] ecdhKeyPair.privateKey.extractable = " + activeIdentity.ecdhKeyPair.privateKey.extractable);
-
   document.getElementById("auditLog").textContent = logs.join("\n");
 }
 
-function copyPublicBundle() {
-  const text = document.getElementById("pubBundle").textContent;
-  navigator.clipboard.writeText(text);
-  alert("Public identity copied!");
+/* --- 5. Authenticated Target Pairing (Verifies Target ECDSA Key Binding) --- */
+async function loadPairedTarget() {
+  pairedTarget = await dbGet("paired_target_v2");
+  const badge = document.getElementById("pairedStatus");
+  
+  if (pairedTarget) {
+    badge.textContent = "Verified & Paired: " + pairedTarget.id;
+    badge.className = "badge badge-ok";
+    document.getElementById("targetPhone").value = pairedTarget.phone || "";
+    document.getElementById("targetJsonInput").value = JSON.stringify({
+      v: 1,
+      id: pairedTarget.id,
+      signPub: pairedTarget.signPub,
+      ecdhPub: pairedTarget.ecdhPub,
+      sig: pairedTarget.sig
+    });
+  }
 }
 
-(async () => {
-  await initServiceWorker();
-  await loadOrCreateIdentity();
+async function savePairedTarget() {
+  try {
+    const phone = document.getElementById("targetPhone").value.trim();
+    const parsed = JSON.parse(document.getElementById("targetJsonInput").value.trim());
+    if (!parsed.id || !/^[A-Za-z0-9_-]{2,16}$/.test(parsed.id)) throw new Error("Invalid Target ID");
+    if (!parsed.signPub || !parsed.ecdhPub || !parsed.sig) throw new Error("Missing signPub, ecdhPub, or binding signature");
+  
+    /* Cryptographically verify that Target's signPub actually signed its ecdhPub */
+    const targetSignPubRaw = decompressP256Hex(parsed.signPub);
+    decompressP256Hex(parsed.ecdhPub); // Validate curve point
+    const targetVerifyKey = await crypto.subtle.importKey(
+      "raw",
+      targetSignPubRaw,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"]
+    );
+    const expectedStatement = "PAIR-V1|" + parsed.id + "|" + parsed.signPub + "|" + parsed.ecdhPub;
+    const sigBytes = fromBase64Url(parsed.sig);
+    if (sigBytes.length !== 64) throw new Error("Signature must be 64-byte IEEE P1363 format");
+    const isAuthentic = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      targetVerifyKey,
+      sigBytes,
+      new TextEncoder().encode(expectedStatement)
+    );
+    if (!isAuthentic) {
+      throw new Error("SECURITY REJECT: Target ECDSA key-binding signature is INVALID!");
+    }
+    pairedTarget = {
+      id: parsed.id,
+      signPub: parsed.signPub,
+      ecdhPub: parsed.ecdhPub,
+      sig: parsed.sig,
+      phone: phone
+    };
+
+    await dbSet("paired_target_v2", pairedTarget);
+    await loadPairedTarget();
+    alert("Target " + pairedTarget.id + " signature verified & paired!");
+  } catch (e) {
+    alert("Pairing Rejected: " + e.message);
+  }
+}
+
+async function startQRScanner() {
+  const video = document.getElementById("qrVideo");
+  if (!("BarcodeDetector" in window)) {
+    alert("BarcodeDetector unavailable in this browser. Paste the Target JSON bundle directly into the box.");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    video.srcObject = stream;
+    video.style.display = "block";
+    await video.play();
+    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+    const scanLoop = async function() {
+      if (video.style.display === "none") return;
+      const codes = await detector.detect(video);
+      if (codes.length > 0) {
+        document.getElementById("targetJsonInput").value = codes[0].rawValue;
+        stream.getTracks().forEach(function(t) { t.stop(); });
+        video.style.display = "none";
+        await savePairedTarget();
+        return;
+      }
+      requestAnimationFrame(scanLoop);
+    };
+    scanLoop();
+  } catch (e) {
+    alert("Camera error: " + e.message);
+  }
+}
+
+/* --- 6. Strict Command Validation + Identity Pinning + Crypto Dispatch --- */
+function validateAndParseCommand(rawCmd) {
+  if (typeof rawCmd !== "string" || rawCmd.length < 15 || rawCmd.length > 512) {
+    throw new Error("Payload length out of bounds");
+  }
+
+  /* Expected format: COMMAND | REQUEST_ID | TIMESTAMP | CONTROLLER_ID | TARGET_ID */
+  const parts = rawCmd.split("|");
+  if (parts.length !== 5) {
+    throw new Error("Malformed schema: expected exactly 5 pipe-delimited fields");
+  }
+  const cmdId = parts[0];
+  const reqId = parts[1];
+  const tsStr = parts[2];
+  const ctrlId = parts[3];
+  const tgtId = parts[4];
+  if (!/^[A-Za-z0-9_-]{1,16}$/.test(cmdId)) throw new Error("Invalid COMMAND ID format");
+  if (!/^[A-Za-z0-9!@#$%^&*_-]{4,24}$/.test(reqId)) throw new Error("Invalid REQUEST_ID format");
+  if (!/^\d{13}$/.test(tsStr)) throw new Error("TIMESTAMP must be a 13-digit millisecond integer");
+  const tsMillis = Number(tsStr);
+  const now = Date.now();
+  if (Math.abs(now - tsMillis) > MAX_CLOCK_SKEW_MS) {
+    throw new Error("Command timestamp outside allowed 5-minute freshness window");
+  }
+
+  /* Identity Pinning: URL is input, NOT authority */
+  if (!activeIdentity || ctrlId !== activeIdentity.id) {
+    throw new Error("CONTROLLER_ID mismatch: URL says '" + ctrlId + "', vault is '" + (activeIdentity ? activeIdentity.id : "none") + "'");
+  }
+  if (!pairedTarget || tgtId !== pairedTarget.id) {
+    throw new Error("TARGET_ID mismatch: URL says '" + tgtId + "', paired target is '" + (pairedTarget ? pairedTarget.id : "none") + "'");
+  }
+  return { cmdId: cmdId, reqId: reqId, tsMillis: tsMillis, ctrlId: ctrlId, tgtId: tgtId };
+}
+
+async function processUrlCommand() {
+  const hash = window.location.hash;
+  if (!hash.startsWith("#cmd=")) return;
+  const commandEnvelope = decodeURIComponent(hash.slice(5));
+  
+  /* Immediately remove plaintext command from visible browser URL & history */
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+  const card = document.getElementById("dispatchCard");
+  card.style.display = "block";
+  const metaEl = document.getElementById("validationMeta");
+  const wireEl = document.getElementById("wirePacket");
+  try {
+    const parsed = validateAndParseCommand(commandEnvelope);
+    metaEl.style.color = "var(--ok)";
+    metaEl.textContent = "Verified Cmd [" + parsed.cmdId + "] | Req: " + parsed.reqId + " | " + parsed.ctrlId + " -> " + parsed.tgtId;
+    const enc = new TextEncoder();
+    const headerPrefix = "V1." + activeIdentity.id + "." + pairedTarget.id;
+    
+    /* 1. Import Android's verified ECDH Public Key */
+    const targetPubUncompressed = decompressP256Hex(pairedTarget.ecdhPub);
+    const targetEcdhPubKey = await crypto.subtle.importKey(
+      "raw",
+      targetPubUncompressed,
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      new Array()
+    );
+
+    /* 2. Derive 256-bit ECDH Shared Secret */
+    const sharedBits = await crypto.subtle.deriveBits(
+      { name: "ECDH", public: targetEcdhPubKey },
+      activeIdentity.ecdhKeyPair.privateKey,
+      256
+    );
+
+    /* 3. Derive One-Time AES-256-GCM Key via HKDF-SHA256 */
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const hkdfBaseKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: iv, info: enc.encode("SMS-CMD-V1") },
+      hkdfBaseKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt"]
+    );
+
+    /* 4. Encrypt Command with AES-256-GCM (AAD = headerPrefix) */
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: iv, additionalData: enc.encode(headerPrefix) },
+      aesKey,
+      enc.encode(commandEnvelope)
+    );
+    const cipherBytes = new Uint8Array(cipherBuf);
+    
+    /* 5. Sign (headerPrefix || IV || Ciphertext+Tag) -> IEEE P1363 raw r||s (64 bytes) */
+    const hdrBytes = enc.encode(headerPrefix);
+    const toSign = new Uint8Array(hdrBytes.length + iv.length + cipherBytes.length);
+    toSign.set(hdrBytes, 0);
+    toSign.set(iv, hdrBytes.length);
+    toSign.set(cipherBytes, hdrBytes.length + iv.length);
+    const sigBuf = await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      activeIdentity.signKeyPair.privateKey,
+      toSign
+    );
+    const sigBytes = new Uint8Array(sigBuf);
+    
+    /* 6. Pack [IV (12B) || Ciphertext+Tag || ECDSA_Sig (64B)] -> Base64Url */
+    const packed = new Uint8Array(iv.length + cipherBytes.length + sigBytes.length);
+    packed.set(iv, 0);
+    packed.set(cipherBytes, iv.length);
+    packed.set(sigBytes, iv.length + cipherBytes.length);
+    lastGeneratedPacket = headerPrefix + "." + toBase64Url(packed);
+    wireEl.textContent = lastGeneratedPacket;
+    
+    /* Auto-wipe sensitive packet from DOM after 60 seconds */
+    setTimeout(function() {
+      lastGeneratedPacket = "";
+      wireEl.textContent = "[CLEARED FROM MEMORY FOR SECURITY]";
+    }, 60000);
+  } catch (e) {
+    metaEl.style.color = "var(--err)";
+    metaEl.textContent = "VALIDATION / CRYPTO REJECTED";
+    wireEl.textContent = "ERROR: " + e.message;
+  }
+}
+
+function sendViaSMS() {
+  if (!lastGeneratedPacket) return;
+  const num = pairedTarget && pairedTarget.phone ? pairedTarget.phone : "";
+  window.location.href = "sms:" + encodeURIComponent(num) + "?&body=" + encodeURIComponent(lastGeneratedPacket);
+}
+
+function sendViaWhatsApp() {
+  if (!lastGeneratedPacket) return;
+  const rawPhone = pairedTarget && pairedTarget.phone ? pairedTarget.phone : "";
+  const phoneNumber = rawPhone.replace(/[^0-9]/g, "");
+  const base = phoneNumber
+    ? "https://wa.me/" + phoneNumber + "?text="
+    : "https://wa.me/";
+  window.location.href = base + encodeURIComponent(lastGeneratedPacket);
+}
+
+function copyWirePacket() {
+  if (!lastGeneratedPacket) return;
+  navigator.clipboard.writeText(lastGeneratedPacket);
+  document.getElementById("wirePacket").textContent = "[COPIED & CLEARED]";
+  lastGeneratedPacket = "";
+}
+
+function copyPublicBundle() {
+  navigator.clipboard.writeText(document.getElementById("pubBundle").textContent);
+  
+  alert("Signed Controller Bundle copied!");
+}
+
+/* --- 7. Compact Pure-JS ISO QR Code Generator (Version 1-10 Byte Mode, ECC-L) --- */
+function renderQRCode(canvas, text) {
+  /* Uses minimal Reed-Solomon + QR matrix builder for compact JSON strings (< 270 bytes) */
+  const data = new TextEncoder().encode(text);
+  const versions = [
+    { v: 1, cap: 17, ec: 7 }, { v: 2, cap: 32, ec: 10 }, { v: 3, cap: 53, ec: 15 },
+    { v: 4, cap: 78, ec: 20 }, { v: 5, cap: 106, ec: 26 }, { v: 6, cap: 134, ec: 18 },
+    { v: 7, cap: 154, ec: 20 }, { v: 8, cap: 192, ec: 24 }, { v: 9, cap: 230, ec: 30 },
+    { v: 10, cap: 271, ec: 18 }
+  ];
+  let verObj = null;
+  for (let i = 0; i < versions.length; i++) {
+    if (data.length <= versions[i].cap) { verObj = versions[i]; break; }
+  }
+  if (!verObj) return;
+  const v = verObj.v;
+  const size = v * 4 + 17;
+  const modules = new Array(size);
+  const isFunc = new Array(size);
+  for (let r = 0; r < size; r++) {
+    modules[r] = new Uint8Array(size);
+    isFunc[r] = new Uint8Array(size);
+  }
+
+  function setMod(r, c, val) {
+    if (r >= 0 && r < size && c >= 0 && c < size) {
+      modules[r][c] = val ? 1 : 0;
+      isFunc[r][c] = 1;
+    }
+  }
+
+  function drawFinder(r, c) {
+    for (let dy = -1; dy <= 7; dy++) {
+      for (let dx = -1; dx <= 7; dx++) {
+        const inOuter = dy >= 0 && dy <= 6 && dx >= 0 && dx <= 6;
+        const onBorder = dy === 0 || dy === 6 || dx === 0 || dx === 6;
+        const inCore = dy >= 2 && dy <= 4 && dx >= 2 && dx <= 4;
+        setMod(r + dy, c + dx, inOuter && (onBorder || inCore));
+      }
+    }
+  }
+  
+  drawFinder(0, 0);
+  drawFinder(0, size - 7);
+  drawFinder(size - 7, 0);
+
+  for (let i = 8; i < size - 8; i++) {
+    setMod(6, i, i % 2 === 0);
+    setMod(i, 6, i % 2 === 0);
+  }
+
+  /* Alignment patterns for v >= 2 */
+  if (v >= 2) {
+    const pos = v <= 6 ? [6, size - 7] : [6, Math.floor((size - 13) / 2) + 6, size - 7];
+    for (let i = 0; i < pos.length; i++) {
+      for (let j = 0; j < pos.length; j++) {
+        if ((i === 0 && j === 0) || (i === 0 && j === pos.length - 1) || (i === pos.length - 1 && j === 0)) continue;
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            setMod(pos[i] + dy, pos[j] + dx, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+          }
+        }
+      }
+    }
+  }
+
+  /* Reserve format & version areas */
+  for (let i = 0; i < 9; i++) {
+    if (i !== 6) { setMod(8, i, 0); setMod(i, 8, 0); }
+  }
+
+  for (let i = 0; i < 8; i++) {
+    setMod(8, size - 1 - i, 0);
+    setMod(size - 1 - i, 8, 0);
+  }
+
+  setMod(size - 8, 8, 1);
+  if (v >= 7) {
+    for (let i = 0; i < 6; i++) {
+      for (let j = 0; j < 3; j++) {
+        setMod(size - 11 + j, i, 0);
+        setMod(i, size - 11 + j, 0);
+      }
+    }
+  }
+
+  /* Encode Byte Mode Bitstream */
+  const totalDataCodewords = [0, 19, 34, 55, 80, 108, 136, 156, 194, 232, 274][v];
+  const bits = new Array();
+
+  function pushBits(val, len) {
+    for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
+  }
+
+  pushBits(4, 4); // Byte mode
+  pushBits(data.length, v < 10 ? 8 : 16);
+  for (let i = 0; i < data.length; i++) pushBits(data[i], 8);
+  pushBits(0, Math.min(4, totalDataCodewords * 8 - bits.length));
+  
+  while (bits.length % 8 !== 0) bits.push(0);
+
+  const padBytes = [0xec, 0x11];
+  let padIdx = 0;
+
+  while (bits.length < totalDataCodewords * 8) {
+    pushBits(padBytes[padIdx % 2], 8);
+    padIdx++;
+  }
+
+  const codewords = new Uint8Array(totalDataCodewords);
+  for (let i = 0; i < totalDataCodewords; i++) {
+    let b = 0;
+    for (let j = 0; j < 8; j++) b = (b << 1) | bits[i * 8 + j];
+    codewords[i] = b;
+  }
+
+  /* GF(256) Reed-Solomon ECC */
+  const gfExp = new Uint8Array(512);
+  const gfLog = new Uint8Array(256);
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    gfExp[i] = x; gfLog[x] = i;
+    x <<= 1; if (x & 0x100) x ^= 0x11d;
+  }
+
+  for (let i = 255; i < 512; i++) gfExp[i] = gfExp[i - 255];
+
+  function gfMul(a, b) { return (a === 0 || b === 0) ? 0 : gfExp[gfLog[a] + gfLog[b]]; }
+
+  function rsGenPoly(deg) {
+    let poly = new Uint8Array([1]);
+    for (let i = 0; i < deg; i++) {
+      const next = new Uint8Array(poly.length + 1);
+      const factor = gfExp[i];
+      for (let j = 0; j < poly.length; j++) {
+        next[j] ^= poly[j];
+        next[j + 1] ^= gfMul(poly[j], factor);
+      }
+      poly = next;
+    }
+    return poly;
+  }
+
+  function rsEncode(msg, ecLen) {
+    const gen = rsGenPoly(ecLen);
+    const rem = new Uint8Array(ecLen);
+    for (let i = 0; i < msg.length; i++) {
+      const lead = msg[i] ^ rem[0];
+      for (let j = 0; j < ecLen - 1; j++) rem[j] = rem[j + 1] ^ gfMul(gen[j + 1], lead);
+      rem[ecLen - 1] = gfMul(gen[ecLen], lead);
+    }
+    return rem;
+  }
+
+  /* Block interleaving for Versions 1..10 (ECC Level L) */
+  const numBlocks = [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4][v];
+  const ecPerBlock = verObj.ec;
+  const shortBlockLen = Math.floor(totalDataCodewords / numBlocks);
+  const numLongBlocks = totalDataCodewords % numBlocks;
+  const blocks = new Array();
+  const ecBlocks = new Array();
+  let offset = 0;
+
+  for (let b = 0; b < numBlocks; b++) {
+    const bLen = shortBlockLen + (b >= numBlocks - numLongBlocks ? 1 : 0);
+    const slice = codewords.slice(offset, offset + bLen);
+    offset += bLen;
+    blocks.push(slice);
+    ecBlocks.push(rsEncode(slice, ecPerBlock));
+  }
+
+  const allBits = new Array();
+  const maxBlockLen = shortBlockLen + (numLongBlocks > 0 ? 1 : 0);
+  
+  for (let i = 0; i < maxBlockLen; i++) {
+    for (let b = 0; b < numBlocks; b++) {
+      if (i < blocks[b].length) {
+        for (let bit = 7; bit >= 0; bit--) allBits.push((blocks[b][i] >>> bit) & 1);
+      }
+    }
+  }
+  
+  for (let i = 0; i < ecPerBlock; i++) {
+    for (let b = 0; b < numBlocks; b++) {
+      for (let bit = 7; bit >= 0; bit--) allBits.push((ecBlocks[b][i] >>> bit) & 1);
+    }
+  }
+
+  /* Place bits zig-zag with Mask 0 ((r + c) % 2 === 0) */
+  let bitIdx = 0;
+  let upward = true;
+  
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let step = 0; step < size; step++) {
+      const r = upward ? size - 1 - step : step;
+      for (let dx = 0; dx < 2; dx++) {
+        const c = right - dx;
+        if (!isFunc[r][c]) {
+          let bit = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
+          if ((r + c) % 2 === 0) bit ^= 1;
+          modules[r][c] = bit;
+        }
+      }
+    }
+    upward = !upward;
+  }
+
+  /* Format info for ECC-L (01) + Mask 0 (000) -> 0x77c4 */
+  const fmt = 0x77c4;
+  for (let i = 0; i <= 5; i++) modules[8][i] = (fmt >>> (14 - i)) & 1;
+  modules[8][7] = (fmt >>> 8) & 1;
+  modules[8][8] = (fmt >>> 7) & 1;
+  modules[7][8] = (fmt >>> 6) & 1;
+  for (let i = 9; i < 15; i++) modules[14 - i][8] = (fmt >>> (14 - i)) & 1;
+  for (let i = 0; i < 8; i++) modules[8][size - 1 - i] = (fmt >>> i) & 1;
+  for (let i = 0; i < 7; i++) modules[size - 7 + i][8] = (fmt >>> (14 - i)) & 1;
+  
+  /* Version info for v >= 7 */
+  if (v >= 7) {
+    const verBits = [0,0,0,0,0,0,0, 0x07c94, 0x085bc, 0x09a99, 0x0a4d3][v];
+    for (let i = 0; i < 18; i++) {
+      const bit = (verBits >>> i) & 1;
+      const a = Math.floor(i / 3), b = i % 3;
+      modules[size - 11 + b][a] = bit;
+      modules[a][size - 11 + b] = bit;
+    }
+  }
+
+  /* Render to Canvas */
+  const ctx = canvas.getContext("2d");
+  const quiet = 4;
+  const total = size + quiet * 2;
+  const scale = Math.floor(canvas.width / total);
+  const pad = Math.floor((canvas.width - total * scale) / 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#0f172a";
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (modules[r][c]) {
+        ctx.fillRect(pad + (c + quiet) * scale, pad + (r + quiet) * scale, scale, scale);
+      }
+    }
+  }
+}
+
+(async function() {
+  await initSW();
+  await initIdentity();
+  await loadPairedTarget();
+  await processUrlCommand();
 })();
-</script>
-</body>
-</html>
