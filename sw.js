@@ -1,4 +1,4 @@
-const CACHE_NAME = "cp-vault-v1.3";
+const CACHE_NAME = "sms-vault-v1.4";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -7,7 +7,8 @@ self.addEventListener("install", (event) => {
         "./",
         "./index.html",
         "./manifest.json",
-        "./sw.js"
+        "./sw.js",
+        "https://cloudflare.com"
       ];
       for (let i = 0; i < urls.length; i++) {
         try {
