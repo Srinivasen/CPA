@@ -1,9 +1,11 @@
-const CACHE_NAME = "cp-sync-v1";
-const ASSETS = ["./", "./index.html", "./sw.js"];
+const CACHE_NAME = "sms-vault-v2";
 
 self.addEventListener("install", (event) => {
+  const scope = self.registration.scope;
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll([scope, scope + "index.html", scope + "sw.js"])
+    )
   );
   self.skipWaiting();
 });
@@ -18,6 +20,13 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      caches.match(self.registration.scope + "index.html")
+        .then((cached) => cached || fetch(event.request))
+    );
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((cached) => cached || fetch(event.request))
   );
