@@ -1,11 +1,16 @@
-const CACHE_NAME = "sms-vault-v2";
+const CACHE_NAME = "cp-vault-v1";
 
 self.addEventListener("install", (event) => {
-  const scope = self.registration.scope;
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll([scope, scope + "index.html", scope + "sw.js"])
-    )
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const urls = ["./", "./index.html"];
+      for (const u of urls) {
+        try {
+          const res = await fetch(u, { cache: "reload" });
+          if (res.ok) await cache.put(u, res);
+        } catch (e) {}
+      }
+    })
   );
   self.skipWaiting();
 });
@@ -20,14 +25,18 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  if (event.request.mode === "navigate") {
-    event.respondWith(
-      caches.match(self.registration.scope + "index.html")
-        .then((cached) => cached || fetch(event.request))
-    );
-    return;
-  }
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
+      if (cached) return cached;
+      return fetch(event.request)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match("./index.html"));
+    })
   );
 });
