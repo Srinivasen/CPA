@@ -3,12 +3,13 @@ const CACHE_NAME = "sms-vault-v1.4";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const urls = [
-        "./",
-        "./index.html",
-        "./manifest.json",
-        "./sw.js",
-        "https://cloudflare.com"
+        const CDN_QR = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js";
+        const urls = [
+            "./",
+            "./index.html",
+            "./manifest.json",
+            "./sw.js",
+            CDN_QR
       ];
       for (let i = 0; i < urls.length; i++) {
         try {
@@ -32,7 +33,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
       return fetch(event.request)
         .then((res) => {
