@@ -69,7 +69,7 @@
   <div class="card">
     <h2>2. Signed Controller Identity Bundle</h2>
     <div style="text-align:center;">
-      <div id="qrBox"><div id="qrBox"><div id="qrCanvas"></div></div></div>
+      <div id="qrBox"><div id="qrCanvas"></div></div>
     </div>
     <pre id="pubBundle">Loading...</pre>
     <button class="secondary" onclick="copyPublicBundle()">Copy Signed Controller Bundle</button>
@@ -81,7 +81,7 @@
     <pre id="auditLog">Checking...</pre>
   </div>
 
-<script src="https://cloudflare.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 const DB_NAME = "SMS_P256_Vault_V2";
 const STORE_NAME = "keys";
@@ -534,7 +534,6 @@ function copyWirePacket() {
   document.getElementById("wirePacket").textContent = "[COPIED & CLEARED]";
   lastGeneratedPacket = "";
 }
-
 
 function copyPublicBundle() {
   navigator.clipboard.writeText(document.getElementById("pubBundle").textContent);
