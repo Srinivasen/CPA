@@ -897,7 +897,7 @@
 
             const size = matrix.length;
             const total = moduleSize * (size + margin * 2);
-            const ns = "http://w3.org";
+            const ns = "http://www.w3.org/2000/svg";
 
             const svg = document.createElementNS(ns, "svg");
 
