@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>P-256 Controller Vault</title>
+  <title>Care Ping Controller Vault</title>
   <link rel="manifest" href="./manifest.json" />
   <style>
     :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; --err: #ef4444; --wa: #25d366; }
@@ -43,7 +43,7 @@
 
   <!-- VAULT STATUS -->
   <div class="card">
-    <h1>P-256 Controller Vault</h1>
+    <h1>Care Ping Controller Vault</h1>
     <div class="row"><span>Context &amp; Cache:</span><span id="statusBadge" class="badge">Initializing...</span></div>
     <div class="row"><span>Key Storage Type:</span><span class="badge badge-ok">Browser Non-Exportable CryptoKey</span></div>
     <div class="row"><span>Controller ID:</span><span class="id-box" id="deviceId">--------</span></div>
@@ -81,14 +81,19 @@
     <pre id="auditLog">Checking...</pre>
   </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="./qrcode.js"></script>
 <script>
-const DB_NAME = "SMS_P256_Vault_V2";
+const DB_NAME = "CarePing_Vault_V2";
+const DB_VERSION = 2;
 const STORE_NAME = "keys";
-const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000; // 5 minutes replay/freshness window
+const REPLAY_STORE_NAME = "replay";
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const REPLAY_RETENTION_MS = 10 * 60 * 1000;
 let activeIdentity = null;
 let pairedTarget = null;
 let lastGeneratedPacket = "";
+let clearTimer = null;
+let activeScanStream = null;
 
 /* --- 1. Service Worker --- */
 async function initSW() {
@@ -113,27 +118,155 @@ async function initSW() {
 /* --- 2. IndexedDB --- */
 function openDB() {
   return new Promise(function(resolve, reject) {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = function() { req.result.createObjectStore(STORE_NAME); };
-    req.onsuccess = function() { resolve(req.result); };
-    req.onerror = function() { reject(req.error); };
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+
+    req.onupgradeneeded = function() {
+      const db = req.result;
+
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+
+      if (!db.objectStoreNames.contains(REPLAY_STORE_NAME)) {
+        db.createObjectStore(REPLAY_STORE_NAME, {
+          keyPath: "requestId"
+        });
+      }
+    };
+
+    req.onsuccess = function() {
+      resolve(req.result);
+    };
+
+    req.onerror = function() {
+      reject(req.error);
+    };
   });
 }
-async function dbGet(k) {
+async function dbGet(key, storeName = STORE_NAME) {
   const db = await openDB();
-  return new Promise(function(res, rej) {
-    const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(k);
-    req.onsuccess = function() { res(req.result); };
-    req.onerror = function() { rej(req.error); };
+
+  return new Promise(function(resolve, reject) {
+    const tx = db.transaction(storeName, "readonly");
+    const store = tx.objectStore(storeName);
+    const request = store.get(key);
+
+    request.onsuccess = function() {
+      resolve(request.result);
+    };
+
+    request.onerror = function() {
+      reject(request.error);
+    };
   });
 }
-async function dbSet(k, v) {
+  
+async function dbSet(key, value, storeName = STORE_NAME) {
   const db = await openDB();
-  return new Promise(function(res, rej) {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put(v, k);
-    tx.oncomplete = function() { res(); };
-    tx.onerror = function() { rej(tx.error); };
+
+  return new Promise(function(resolve, reject) {
+    const tx = db.transaction(storeName, "readwrite");
+    const store = tx.objectStore(storeName);
+
+    store.put(value, key);
+
+    tx.oncomplete = function() {
+      resolve();
+    };
+
+    tx.onerror = function() {
+      reject(tx.error);
+    };
+  });
+}
+
+async function hasRecentRequestId(requestId) {
+  const db = await openDB();
+
+  return new Promise(function(resolve, reject) {
+    const tx = db.transaction(REPLAY_STORE_NAME, "readonly");
+    const store = tx.objectStore(REPLAY_STORE_NAME);
+    const req = store.get(requestId);
+
+    req.onsuccess = function() {
+      const record = req.result;
+
+      if (!record) {
+        resolve(false);
+        return;
+      }
+
+      if (Date.now() - record.usedAt > REPLAY_RETENTION_MS) {
+        resolve(false);
+        return;
+      }
+
+      resolve(true);
+    };
+
+    req.onerror = function() {
+      reject(req.error);
+    };
+  });
+}
+
+async function rememberRequestId(requestId) {
+  const db = await openDB();
+
+  return new Promise(function(resolve, reject) {
+    const tx = db.transaction(REPLAY_STORE_NAME, "readwrite");
+    const store = tx.objectStore(REPLAY_STORE_NAME);
+
+    store.put({
+      requestId: requestId,
+      usedAt: Date.now()
+    });
+
+    tx.oncomplete = function() {
+      resolve();
+    };
+
+    tx.onerror = function() {
+      reject(tx.error);
+    };
+  });
+}
+
+async function purgeExpiredRequestIds() {
+  const db = await openDB();
+
+  return new Promise(function(resolve, reject) {
+    const tx = db.transaction(REPLAY_STORE_NAME, "readwrite");
+    const store = tx.objectStore(REPLAY_STORE_NAME);
+    const req = store.openCursor();
+
+    req.onsuccess = function(event) {
+      const cursor = event.target.result;
+
+      if (!cursor) {
+        return;
+      }
+
+      const record = cursor.value;
+
+      if (Date.now() - record.usedAt > REPLAY_RETENTION_MS) {
+        cursor.delete();
+      }
+
+      cursor.continue();
+    };
+
+    req.onerror = function() {
+      reject(req.error);
+    };
+
+    tx.oncomplete = function() {
+      resolve();
+    };
+
+    tx.onerror = function() {
+      reject(tx.error);
+    };
   });
 }
 
@@ -174,6 +307,9 @@ function decompressP256Hex(compHex) {
   const prefix = compHex.slice(0, 2);
   const x = BigInt("0x" + compHex.slice(2));
   const mod = function(a) { return ((a % P) + P) % P; };
+
+  if (x < 0n || x >= P) { throw new Error("P-256 x-coordinate out of field bounds"); }
+
   function powMod(base, exp) {
     let res = 1n; base = mod(base);
     while (exp > 0n) {
@@ -182,8 +318,11 @@ function decompressP256Hex(compHex) {
     }
     return res;
   }
+
   const rhs = mod(mod(x * x * x) + mod(A * x) + B);
   let y = powMod(rhs, (P + 1n) / 4n);
+  if (mod(y * y) !== rhs) throw new Error("Point is not on the P-256 curve");
+
   const isOdd = (y & 1n) === 1n;
   if ((prefix === "03" && !isOdd) || (prefix === "02" && isOdd)) y = P - y;
 
@@ -199,47 +338,87 @@ async function deriveDeviceId(signPubRaw, ecdhPubRaw) {
   combined.set(new Uint8Array(signPubRaw), 0);
   combined.set(new Uint8Array(ecdhPubRaw), signPubRaw.byteLength);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", combined));
-  return "C" + bufToHex(hash.slice(0, 2)).toUpperCase(); // e.g., C4A82 (alphanumeric for strict field validation)
+  return "C" + bufToHex(hash.slice(0, 7)).toUpperCase(); // e.g., C + 14 hex characters (alphanumeric for strict field validation)
 }
 
 /* --- 4. Initialize Identity & Sign Public Key Binding --- */
 async function initIdentity() {
   let rec = await dbGet("identity_v2");
+
   if (!rec) {
     const signKP = await crypto.subtle.generateKey(
       { name: "ECDSA", namedCurve: "P-256" },
       false,
       ["sign", "verify"]
     );
+
     const ecdhKP = await crypto.subtle.generateKey(
       { name: "ECDH", namedCurve: "P-256" },
       false,
       ["deriveBits"]
     );
-    const signRaw = await crypto.subtle.exportKey("raw", signKP.publicKey);
-    const ecdhRaw = await crypto.subtle.exportKey("raw", ecdhKP.publicKey);
-    const id = await deriveDeviceId(signRaw, ecdhRaw);
 
     rec = {
-      id: id,
       signKeyPair: signKP,
-      ecdhKeyPair: ecdhKP,
-      signPubComp: compressP256Raw(signRaw),
-      ecdhPubComp: compressP256Raw(ecdhRaw)
+      ecdhKeyPair: ecdhKP
     };
-    await dbSet("identity_v2", rec);
   }
+
+  /*
+   * Always derive identity metadata from the actual public keys.
+   * This automatically upgrades an older stored identity_v2 record
+   * without replacing its non-exportable private keys.
+   */
+  const signRaw =
+    await crypto.subtle.exportKey(
+      "raw",
+      rec.signKeyPair.publicKey
+    );
+
+  const ecdhRaw =
+    await crypto.subtle.exportKey(
+      "raw",
+      rec.ecdhKeyPair.publicKey
+    );
+
+  const id =
+    await deriveDeviceId(
+      signRaw,
+      ecdhRaw
+    );
+
+  rec.id = id;
+  rec.signPubComp = compressP256Raw(signRaw);
+  rec.ecdhPubComp = compressP256Raw(ecdhRaw);
+
+  await dbSet("identity_v2", rec);
+
   activeIdentity = rec;
-  document.getElementById("deviceId").textContent = rec.id;
+
+  document.getElementById("deviceId").textContent =
+    rec.id;
 
   const enc = new TextEncoder();
-  const bindingStatement = "PAIR-V1|" + rec.id + "|" + rec.signPubComp + "|" + rec.ecdhPubComp;
-  const sigBuf = await crypto.subtle.sign(
-    { name: "ECDSA", hash: "SHA-256" },
-    rec.signKeyPair.privateKey,
-    enc.encode(bindingStatement)
-  );
-  const sigB64Url = toBase64Url(new Uint8Array(sigBuf));
+
+  const bindingStatement =
+    "PAIR-V1|" +
+    rec.id +
+    "|" +
+    rec.signPubComp +
+    "|" +
+    rec.ecdhPubComp;
+
+  const sigBuf =
+    await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      rec.signKeyPair.privateKey,
+      enc.encode(bindingStatement)
+    );
+
+  const sigB64Url =
+    toBase64Url(
+      new Uint8Array(sigBuf)
+    );
 
   const pubObj = {
     v: 1,
@@ -248,29 +427,54 @@ async function initIdentity() {
     ecdhPub: rec.ecdhPubComp,
     sig: sigB64Url
   };
-  const compactJson = JSON.stringify(pubObj);
-  document.getElementById("pubBundle").textContent = JSON.stringify(pubObj, null, 2);
+
+  const compactJson =
+    JSON.stringify(pubObj);
+
+  document.getElementById("pubBundle").textContent =
+    JSON.stringify(pubObj, null, 2);
 
   if (typeof renderQRCode === "function") {
-    renderQRCode(document.getElementById("qrCanvas"), compactJson);
+    renderQRCode(
+      document.getElementById("qrCanvas"),
+      compactJson
+    );
   }
 
   const logs = new Array();
+
   const checks = [
     ["ECDSA Signing Key", rec.signKeyPair.privateKey],
     ["ECDH Agreement Key", rec.ecdhKeyPair.privateKey]
   ];
+
   for (let i = 0; i < checks.length; i++) {
     const label = checks[i].at(0);
     const key = checks[i].at(1);
+
     try {
       await crypto.subtle.exportKey("jwk", key);
-      logs.push("[FAIL] " + label + " was exported!");
+
+      logs.push(
+        "[FAIL] " +
+        label +
+        " was exported!"
+      );
     } catch (e) {
-      logs.push("[PASS] " + label + " blocked: " + e.name + " (extractable=" + key.extractable + ")");
+      logs.push(
+        "[PASS] " +
+        label +
+        " blocked: " +
+        e.name +
+        " (extractable=" +
+        key.extractable +
+        ")"
+      );
     }
   }
-  document.getElementById("auditLog").textContent = logs.join("\n");
+
+  document.getElementById("auditLog").textContent =
+    logs.join("\n");
 }
 
 /* --- 5. Authenticated Target Pairing --- */
@@ -296,8 +500,14 @@ async function savePairedTarget() {
     const phone = document.getElementById("targetPhone").value.trim();
     const parsed = JSON.parse(document.getElementById("targetJsonInput").value.trim());
 
-    if (!parsed.id || !/^[A-Za-z0-9_-]{2,16}$/.test(parsed.id)) {
+    if (parsed.v !== 1) {
+      throw new Error("Unsupported bundle version");
+    }
+    if (!parsed.id || !/^T[0-9A-F]{14}$/.test(parsed.id)) {
       throw new Error("Invalid Target ID");
+    }
+    if (activeIdentity && parsed.id === activeIdentity.id) {
+      throw new Error("Cannot pair controller with itself");
     }
     if (!parsed.signPub || !parsed.ecdhPub || !parsed.sig) {
       throw new Error("Missing signPub, ecdhPub, or binding signature");
@@ -352,19 +562,23 @@ function validateAndParseCommand(rawCmd) {
     throw new Error("Payload length out of bounds");
   }
   const parts = rawCmd.split("|");
-  if (parts.length !== 5) {
-    throw new Error("Malformed schema: expected exactly 5 pipe-delimited fields");
+  if (parts.length !== 6) {
+    throw new Error("Malformed schema: expected exactly 6 pipe-delimited fields");
   }
 
   const cmdId = parts.at(0);
-  const reqId = parts.at(1);
-  const tsStr = parts.at(2);
-  const ctrlId = parts.at(3);
-  const tgtId = parts.at(4);
+  const operation = parts.at(1);
+  const reqId = parts.at(2);
+  const tsStr = parts.at(3);
+  const ctrlId = parts.at(4);
+  const tgtId = parts.at(5);
 
   if (!/^[A-Za-z0-9_-]{1,16}$/.test(cmdId)) throw new Error("Invalid COMMAND ID format");
+  if (operation !== "OPEN") throw new Error("Invalid OPERATION");
   if (!/^[A-Za-z0-9!@#$%^&*_-]{4,24}$/.test(reqId)) throw new Error("Invalid REQUEST_ID format");
   if (!/^\d{13}$/.test(tsStr)) throw new Error("TIMESTAMP must be a 13-digit millisecond integer");
+  if (!/^C[0-9A-F]{14}$/.test(ctrlId)) throw new Error("Invalid CONTROLLER_ID format");
+  if (!/^T[0-9A-F]{14}$/.test(tgtId)) throw new Error("Invalid TARGET_ID format");
 
   const tsMillis = Number(tsStr);
   if (Math.abs(Date.now() - tsMillis) > MAX_CLOCK_SKEW_MS) {
@@ -378,7 +592,7 @@ function validateAndParseCommand(rawCmd) {
     throw new Error("TARGET_ID mismatch: URL says '" + tgtId + "', paired target is '" + (pairedTarget ? pairedTarget.id : "none") + "'");
   }
 
-  return { cmdId: cmdId, reqId: reqId, tsMillis: tsMillis, ctrlId: ctrlId, tgtId: tgtId };
+  return { cmdId: cmdId, operation: operation, reqId: reqId, tsMillis: tsMillis, ctrlId: ctrlId, tgtId: tgtId };
 }
 
 /* --- 7. URL Command Handler, Scrubbing & Crypto Dispatch --- */
@@ -386,7 +600,7 @@ async function processUrlCommand() {
   const hash = window.location.hash;
   if (!hash.startsWith("#cmd=")) return;
 
-  const cmdPlain = decodeURIComponent(hash.slice(5));
+  const rawHashPayload = hash.slice(5);
   history.replaceState(null, "", window.location.pathname + window.location.search);
 
   const card = document.getElementById("dispatchCard");
@@ -395,9 +609,24 @@ async function processUrlCommand() {
   const wireEl = document.getElementById("wirePacket");
 
   try {
+    const cmdPlain = decodeURIComponent(rawHashPayload);
     const parsed = validateAndParseCommand(cmdPlain);
+    
+    await purgeExpiredRequestIds();
+    
+    if (await hasRecentRequestId(parsed.reqId)) {
+      throw new Error("Replay detected: Request ID '" + parsed.reqId + "' was already processed");
+    }
+    
+    await rememberRequestId(parsed.reqId);
+
     metaEl.style.color = "var(--ok)";
-    metaEl.textContent = "Verified Cmd [" + parsed.cmdId + "] | Req: " + parsed.reqId + " | " + parsed.ctrlId + " -> " + parsed.tgtId;
+    metaEl.textContent =
+      "Verified Cmd [" + parsed.cmdId + "] " +
+      parsed.operation +
+      " | Req: " + parsed.reqId +
+      " | " + parsed.ctrlId +
+      " -> " + parsed.tgtId;
 
     const enc = new TextEncoder();
     const headerPrefix = "V1." + activeIdentity.id + "." + pairedTarget.id;
@@ -455,9 +684,11 @@ async function processUrlCommand() {
     lastGeneratedPacket = headerPrefix + "." + toBase64Url(packed);
     wireEl.textContent = lastGeneratedPacket;
 
-    setTimeout(function() {
+    if (clearTimer) clearTimeout(clearTimer);
+    clearTimer = setTimeout(function() {
       lastGeneratedPacket = "";
       wireEl.textContent = "[CLEARED FROM MEMORY FOR SECURITY]";
+      clearTimer = null;
     }, 60000);
 
   } catch (e) {
@@ -467,16 +698,21 @@ async function processUrlCommand() {
   }
 }
 
+function getTargetPhone() {
+  const liveInput = document.getElementById("targetPhone").value.trim();
+  if (liveInput) return liveInput;
+  return (pairedTarget && pairedTarget.phone) ? pairedTarget.phone : "";
+}
+
 function sendViaSMS() {
   if (!lastGeneratedPacket) return;
-  const num = pairedTarget && pairedTarget.phone ? pairedTarget.phone : "";
-  window.location.href = "sms:" + encodeURIComponent(num) + "?&body=" + encodeURIComponent(lastGeneratedPacket);
+  const num = getTargetPhone();
+  window.location.href = "sms:" + encodeURIComponent(num) + "?body=" + encodeURIComponent(lastGeneratedPacket);
 }
 
 function sendViaWhatsApp() {
   if (!lastGeneratedPacket) return;
-  const rawPhone = pairedTarget && pairedTarget.phone ? pairedTarget.phone : "";
-  const phoneNumber = rawPhone.replace(/[^0-9]/g, "");
+  const phoneNumber = getTargetPhone().replace(/[^0-9]/g, "");
   const base = phoneNumber 
     ? "https://wa.me/" + phoneNumber + "?text=" 
     : "https://wa.me/";
@@ -486,58 +722,93 @@ function sendViaWhatsApp() {
 function renderQRCode(el, text) {
   if (!el || typeof QRCode === "undefined") return;
   el.innerHTML = "";
-  new QRCode(el, {
-    text: text,
-    width: 220,
-    height: 220,
-    colorDark: "#0f172a",
-    colorLight: "#ffffff",
-    correctLevel: QRCode.CorrectLevel.M
+  const svg = QRCode.generateSVG(text, {
+    ecclevel: "M",
+    modulesize: 5,
+    margin: 2,
+    foreground: "#0f172a",
+    background: "#ffffff"
   });
+  svg.style.width = "220px";
+  svg.style.height = "220px";
+  svg.style.display = "block";
+  el.appendChild(svg);
+}
+
+function stopQRScanner() {
+  const video = document.getElementById("qrVideo");
+  if (activeScanStream) {
+    activeScanStream.getTracks().forEach(function(t) { t.stop(); });
+    activeScanStream = null;
+  }
+  video.srcObject = null;
+  video.style.display = "none";
 }
 
 async function startQRScanner() {
   const video = document.getElementById("qrVideo");
+  if (activeScanStream) {
+    stopQRScanner();
+    return;
+  }
   if (!("BarcodeDetector" in window)) {
     alert("Camera QR scanning requires BarcodeDetector. Paste the Android Target JSON bundle directly into the box above.");
     return;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-    video.srcObject = stream;
+    activeScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    video.srcObject = activeScanStream;
     video.style.display = "block";
     await video.play();
     const detector = new BarcodeDetector({ formats: ["qr_code"] });
+
     const scanLoop = async function() {
-      if (video.style.display === "none") return;
-      const codes = await detector.detect(video);
-      if (codes.length > 0) {
-        document.getElementById("targetJsonInput").value = codes.at(0).rawValue;
-        stream.getTracks().forEach(function(t) { t.stop(); });
-        video.style.display = "none";
-        await savePairedTarget();
-        return;
+      if (!activeScanStream) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes.length > 0) {
+          document.getElementById("targetJsonInput").value = codes.at(0).rawValue;
+          stopQRScanner();
+          await savePairedTarget();
+          return;
+        }
+        requestAnimationFrame(scanLoop);
+      } catch (err) {
+        stopQRScanner();
+        alert("QR scan error: " + err.message);
       }
-      requestAnimationFrame(scanLoop);
     };
     scanLoop();
   } catch (e) {
+    stopQRScanner();
     alert("Camera error: " + e.message);
   }
 }
 
 window.addEventListener("hashchange", processUrlCommand);
 
-function copyWirePacket() {
+async function copyWirePacket() {
   if (!lastGeneratedPacket) return;
-  navigator.clipboard.writeText(lastGeneratedPacket);
-  document.getElementById("wirePacket").textContent = "[COPIED & CLEARED]";
-  lastGeneratedPacket = "";
+  try {
+    await navigator.clipboard.writeText(lastGeneratedPacket);
+    if (clearTimer) {
+      clearTimeout(clearTimer);
+      clearTimer = null;
+    }
+    document.getElementById("wirePacket").textContent = "[COPIED & CLEARED]";
+    lastGeneratedPacket = "";
+  } catch (e) {
+    alert("Clipboard copy failed (check browser permissions): " + e.message);
+  }
 }
 
-function copyPublicBundle() {
-  navigator.clipboard.writeText(document.getElementById("pubBundle").textContent);
-  alert("Signed Controller Bundle copied!");
+async function copyPublicBundle() {
+  try {
+    await navigator.clipboard.writeText(document.getElementById("pubBundle").textContent);
+    alert("Signed Controller Bundle copied!");
+  } catch (e) {
+    alert("Clipboard copy failed: " + e.message);
+  }
 }
 
 window.addEventListener("error", function(ev) {
