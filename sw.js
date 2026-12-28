@@ -1,10 +1,11 @@
-const CACHE_NAME = "careping-vault-v2.0";
+const CACHE_NAME = "careping-vault-v2.1";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       const urls = [
         "./",
+        "./carepinglogo.png",
         "./index.html",
         "./manifest.json",
         "./qrcode.js",
