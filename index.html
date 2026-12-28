@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Care Ping Controller Vault</title>
   <link rel="manifest" href="./manifest.json" />
+  <!-- Backup Image: icon-180.png  and to use your own icon, replace this with your own image path. -->
+  <link rel="apple-touch-icon" sizes="180x180" href="./carepinglogo.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Care Ping" />
+
   <style>
     :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; --err: #ef4444; --wa: #25d366; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 14px; line-height: 1.45; }
@@ -57,7 +63,7 @@
       Verifies Target's ECDSA signature over <code>PAIR-V1|id|signPub|ecdhPub</code> before trusting its ECDH key.
     </div>
     <input type="tel" id="targetPhone" placeholder="Android Phone Number (e.g. +919876543210)" />
-    <textarea id="targetJsonInput" rows="3" placeholder='Paste Signed Target Bundle JSON: {"id":"T95E","signPub":"02...","ecdhPub":"03...","sig":"..."}'></textarea>
+    <textarea id="targetJsonInput" rows="3" placeholder='Paste Signed Target Bundle JSON: {"v":1,"id":"T95E...","signPub":"02...","ecdhPub":"03...","sig":"..."}'></textarea>
     <div class="grid2">
       <button class="secondary" onclick="startQRScanner()">Scan Target QR</button>
       <button onclick="savePairedTarget()">Verify &amp; Save Target</button>
@@ -122,151 +128,87 @@ function openDB() {
 
     req.onupgradeneeded = function() {
       const db = req.result;
-
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
       }
-
       if (!db.objectStoreNames.contains(REPLAY_STORE_NAME)) {
-        db.createObjectStore(REPLAY_STORE_NAME, {
-          keyPath: "requestId"
-        });
+        db.createObjectStore(REPLAY_STORE_NAME, { keyPath: "requestId" });
       }
     };
 
-    req.onsuccess = function() {
-      resolve(req.result);
-    };
-
-    req.onerror = function() {
-      reject(req.error);
-    };
+    req.onsuccess = function() { resolve(req.result); };
+    req.onerror = function() { reject(req.error); };
   });
 }
+
 async function dbGet(key, storeName = STORE_NAME) {
   const db = await openDB();
-
   return new Promise(function(resolve, reject) {
     const tx = db.transaction(storeName, "readonly");
     const store = tx.objectStore(storeName);
     const request = store.get(key);
-
-    request.onsuccess = function() {
-      resolve(request.result);
-    };
-
-    request.onerror = function() {
-      reject(request.error);
-    };
+    request.onsuccess = function() { resolve(request.result); };
+    request.onerror = function() { reject(request.error); };
   });
 }
-  
+
 async function dbSet(key, value, storeName = STORE_NAME) {
   const db = await openDB();
-
   return new Promise(function(resolve, reject) {
     const tx = db.transaction(storeName, "readwrite");
     const store = tx.objectStore(storeName);
-
     store.put(value, key);
-
-    tx.oncomplete = function() {
-      resolve();
-    };
-
-    tx.onerror = function() {
-      reject(tx.error);
-    };
+    tx.oncomplete = function() { resolve(); };
+    tx.onerror = function() { reject(tx.error); };
   });
 }
 
 async function hasRecentRequestId(requestId) {
   const db = await openDB();
-
   return new Promise(function(resolve, reject) {
     const tx = db.transaction(REPLAY_STORE_NAME, "readonly");
     const store = tx.objectStore(REPLAY_STORE_NAME);
     const req = store.get(requestId);
-
     req.onsuccess = function() {
       const record = req.result;
-
-      if (!record) {
+      if (!record || (Date.now() - record.usedAt > REPLAY_RETENTION_MS)) {
         resolve(false);
         return;
       }
-
-      if (Date.now() - record.usedAt > REPLAY_RETENTION_MS) {
-        resolve(false);
-        return;
-      }
-
       resolve(true);
     };
-
-    req.onerror = function() {
-      reject(req.error);
-    };
+    req.onerror = function() { reject(req.error); };
   });
 }
 
 async function rememberRequestId(requestId) {
   const db = await openDB();
-
   return new Promise(function(resolve, reject) {
     const tx = db.transaction(REPLAY_STORE_NAME, "readwrite");
     const store = tx.objectStore(REPLAY_STORE_NAME);
-
-    store.put({
-      requestId: requestId,
-      usedAt: Date.now()
-    });
-
-    tx.oncomplete = function() {
-      resolve();
-    };
-
-    tx.onerror = function() {
-      reject(tx.error);
-    };
+    store.put({ requestId: requestId, usedAt: Date.now() });
+    tx.oncomplete = function() { resolve(); };
+    tx.onerror = function() { reject(tx.error); };
   });
 }
 
 async function purgeExpiredRequestIds() {
   const db = await openDB();
-
   return new Promise(function(resolve, reject) {
     const tx = db.transaction(REPLAY_STORE_NAME, "readwrite");
     const store = tx.objectStore(REPLAY_STORE_NAME);
     const req = store.openCursor();
-
     req.onsuccess = function(event) {
       const cursor = event.target.result;
-
-      if (!cursor) {
-        return;
-      }
-
-      const record = cursor.value;
-
-      if (Date.now() - record.usedAt > REPLAY_RETENTION_MS) {
+      if (!cursor) return;
+      if (Date.now() - cursor.value.usedAt > REPLAY_RETENTION_MS) {
         cursor.delete();
       }
-
       cursor.continue();
     };
-
-    req.onerror = function() {
-      reject(req.error);
-    };
-
-    tx.oncomplete = function() {
-      resolve();
-    };
-
-    tx.onerror = function() {
-      reject(tx.error);
-    };
+    req.onerror = function() { reject(req.error); };
+    tx.oncomplete = function() { resolve(); };
+    tx.onerror = function() { reject(tx.error); };
   });
 }
 
@@ -274,16 +216,19 @@ async function purgeExpiredRequestIds() {
 function bufToHex(b) {
   return Array.from(new Uint8Array(b)).map(function(x) { return x.toString(16).padStart(2, "0"); }).join("");
 }
+
 function hexToBuf(h) {
   const out = new Uint8Array(h.length / 2);
   for (let i = 0; i < out.length; i++) out[i] = parseInt(h.substr(i * 2, 2), 16);
   return out;
 }
+
 function toBase64Url(bytes) {
   let bin = "";
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
+
 function fromBase64Url(str) {
   let b64 = str.replace(/-/g, "+").replace(/_/g, "/");
   while (b64.length % 4 !== 0) b64 += "=";
@@ -308,7 +253,7 @@ function decompressP256Hex(compHex) {
   const x = BigInt("0x" + compHex.slice(2));
   const mod = function(a) { return ((a % P) + P) % P; };
 
-  if (x < 0n || x >= P) { throw new Error("P-256 x-coordinate out of field bounds"); }
+  if (x < 0n || x >= P) throw new Error("P-256 x-coordinate out of field bounds");
 
   function powMod(base, exp) {
     let res = 1n; base = mod(base);
@@ -333,12 +278,15 @@ function decompressP256Hex(compHex) {
   return out;
 }
 
-async function deriveDeviceId(signPubRaw, ecdhPubRaw) {
-  const combined = new Uint8Array(signPubRaw.byteLength + ecdhPubRaw.byteLength);
-  combined.set(new Uint8Array(signPubRaw), 0);
-  combined.set(new Uint8Array(ecdhPubRaw), signPubRaw.byteLength);
+/* Derives C + 14 uppercase hex from SHA-256(compressedSignPub || compressedEcdhPub) */
+async function deriveDeviceId(signPubCompHex, ecdhPubCompHex) {
+  const signBytes = hexToBuf(signPubCompHex);
+  const ecdhBytes = hexToBuf(ecdhPubCompHex);
+  const combined = new Uint8Array(signBytes.length + ecdhBytes.length);
+  combined.set(signBytes, 0);
+  combined.set(ecdhBytes, signBytes.length);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", combined));
-  return "C" + bufToHex(hash.slice(0, 7)).toUpperCase(); // e.g., C + 14 hex characters (alphanumeric for strict field validation)
+  return "C" + bufToHex(hash.slice(0, 7)).toUpperCase();
 }
 
 /* --- 4. Initialize Identity & Sign Public Key Binding --- */
@@ -351,74 +299,35 @@ async function initIdentity() {
       false,
       ["sign", "verify"]
     );
-
     const ecdhKP = await crypto.subtle.generateKey(
       { name: "ECDH", namedCurve: "P-256" },
       false,
       ["deriveBits"]
     );
-
-    rec = {
-      signKeyPair: signKP,
-      ecdhKeyPair: ecdhKP
-    };
+    rec = { signKeyPair: signKP, ecdhKeyPair: ecdhKP };
   }
 
-  /*
-   * Always derive identity metadata from the actual public keys.
-   * This automatically upgrades an older stored identity_v2 record
-   * without replacing its non-exportable private keys.
-   */
-  const signRaw =
-    await crypto.subtle.exportKey(
-      "raw",
-      rec.signKeyPair.publicKey
-    );
+  const signRaw = await crypto.subtle.exportKey("raw", rec.signKeyPair.publicKey);
+  const ecdhRaw = await crypto.subtle.exportKey("raw", rec.ecdhKeyPair.publicKey);
 
-  const ecdhRaw =
-    await crypto.subtle.exportKey(
-      "raw",
-      rec.ecdhKeyPair.publicKey
-    );
-
-  const id =
-    await deriveDeviceId(
-      signRaw,
-      ecdhRaw
-    );
-
-  rec.id = id;
   rec.signPubComp = compressP256Raw(signRaw);
   rec.ecdhPubComp = compressP256Raw(ecdhRaw);
+  rec.id = await deriveDeviceId(rec.signPubComp, rec.ecdhPubComp);
 
   await dbSet("identity_v2", rec);
-
   activeIdentity = rec;
 
-  document.getElementById("deviceId").textContent =
-    rec.id;
+  document.getElementById("deviceId").textContent = rec.id;
 
   const enc = new TextEncoder();
+  const bindingStatement = "PAIR-V1|" + rec.id + "|" + rec.signPubComp + "|" + rec.ecdhPubComp;
 
-  const bindingStatement =
-    "PAIR-V1|" +
-    rec.id +
-    "|" +
-    rec.signPubComp +
-    "|" +
-    rec.ecdhPubComp;
-
-  const sigBuf =
-    await crypto.subtle.sign(
-      { name: "ECDSA", hash: "SHA-256" },
-      rec.signKeyPair.privateKey,
-      enc.encode(bindingStatement)
-    );
-
-  const sigB64Url =
-    toBase64Url(
-      new Uint8Array(sigBuf)
-    );
+  const sigBuf = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    rec.signKeyPair.privateKey,
+    enc.encode(bindingStatement)
+  );
+  const sigB64Url = toBase64Url(new Uint8Array(sigBuf));
 
   const pubObj = {
     v: 1,
@@ -428,53 +337,29 @@ async function initIdentity() {
     sig: sigB64Url
   };
 
-  const compactJson =
-    JSON.stringify(pubObj);
-
-  document.getElementById("pubBundle").textContent =
-    JSON.stringify(pubObj, null, 2);
+  document.getElementById("pubBundle").textContent = JSON.stringify(pubObj, null, 2);
 
   if (typeof renderQRCode === "function") {
-    renderQRCode(
-      document.getElementById("qrCanvas"),
-      compactJson
-    );
+    renderQRCode(document.getElementById("qrCanvas"), JSON.stringify(pubObj));
   }
 
-  const logs = new Array();
-
+  const logs = [];
   const checks = [
     ["ECDSA Signing Key", rec.signKeyPair.privateKey],
     ["ECDH Agreement Key", rec.ecdhKeyPair.privateKey]
   ];
 
   for (let i = 0; i < checks.length; i++) {
-    const label = checks[i].at(0);
-    const key = checks[i].at(1);
-
+    const label = checks[i][0];
+    const key = checks[i][1];
     try {
       await crypto.subtle.exportKey("jwk", key);
-
-      logs.push(
-        "[FAIL] " +
-        label +
-        " was exported!"
-      );
+      logs.push("[FAIL] " + label + " was exported!");
     } catch (e) {
-      logs.push(
-        "[PASS] " +
-        label +
-        " blocked: " +
-        e.name +
-        " (extractable=" +
-        key.extractable +
-        ")"
-      );
+      logs.push("[PASS] " + label + " blocked: " + e.name + " (extractable=" + key.extractable + ")");
     }
   }
-
-  document.getElementById("auditLog").textContent =
-    logs.join("\n");
+  document.getElementById("auditLog").textContent = logs.join("\n");
 }
 
 /* --- 5. Authenticated Target Pairing --- */
@@ -500,18 +385,10 @@ async function savePairedTarget() {
     const phone = document.getElementById("targetPhone").value.trim();
     const parsed = JSON.parse(document.getElementById("targetJsonInput").value.trim());
 
-    if (parsed.v !== 1) {
-      throw new Error("Unsupported bundle version");
-    }
-    if (!parsed.id || !/^T[0-9A-F]{14}$/.test(parsed.id)) {
-      throw new Error("Invalid Target ID");
-    }
-    if (activeIdentity && parsed.id === activeIdentity.id) {
-      throw new Error("Cannot pair controller with itself");
-    }
-    if (!parsed.signPub || !parsed.ecdhPub || !parsed.sig) {
-      throw new Error("Missing signPub, ecdhPub, or binding signature");
-    }
+    if (parsed.v !== 1) throw new Error("Unsupported bundle version");
+    if (!parsed.id || !/^T[0-9A-F]{14}$/.test(parsed.id)) throw new Error("Invalid Target ID (expected T + 14 uppercase hex)");
+    if (activeIdentity && parsed.id === activeIdentity.id) throw new Error("Cannot pair controller with itself");
+    if (!parsed.signPub || !parsed.ecdhPub || !parsed.sig) throw new Error("Missing signPub, ecdhPub, or binding signature");
 
     const targetSignPubRaw = decompressP256Hex(parsed.signPub);
     decompressP256Hex(parsed.ecdhPub);
@@ -526,9 +403,7 @@ async function savePairedTarget() {
 
     const expectedStatement = "PAIR-V1|" + parsed.id + "|" + parsed.signPub + "|" + parsed.ecdhPub;
     const sigBytes = fromBase64Url(parsed.sig);
-    if (sigBytes.length !== 64) {
-      throw new Error("Signature must be 64-byte IEEE P1363 format");
-    }
+    if (sigBytes.length !== 64) throw new Error("Signature must be 64-byte IEEE P1363 format");
 
     const isAuthentic = await crypto.subtle.verify(
       { name: "ECDSA", hash: "SHA-256" },
@@ -537,9 +412,7 @@ async function savePairedTarget() {
       new TextEncoder().encode(expectedStatement)
     );
 
-    if (!isAuthentic) {
-      throw new Error("SECURITY REJECT: Target ECDSA key-binding signature is INVALID!");
-    }
+    if (!isAuthentic) throw new Error("SECURITY REJECT: Target ECDSA key-binding signature is INVALID!");
 
     pairedTarget = {
       id: parsed.id,
@@ -556,25 +429,48 @@ async function savePairedTarget() {
   }
 }
 
-/* --- 6. Strict Command Validation + Identity Pinning --- */
+/* --- 6. Strict 5-Field Command Validation + Auto-Assembly --- */
+function generateRequestId() {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*_-";
+  const rnd = crypto.getRandomValues(new Uint8Array(7));
+  let out = "";
+  for (let i = 0; i < 7; i++) out += alphabet[rnd[i] % alphabet.length];
+  return out;
+}
+
 function validateAndParseCommand(rawCmd) {
-  if (typeof rawCmd !== "string" || rawCmd.length < 15 || rawCmd.length > 512) {
+  if (typeof rawCmd !== "string" || rawCmd.length < 1 || rawCmd.length > 512) {
     throw new Error("Payload length out of bounds");
   }
-  const parts = rawCmd.split("|");
-  if (parts.length !== 6) {
-    throw new Error("Malformed schema: expected exactly 6 pipe-delimited fields");
+  if (!activeIdentity || !activeIdentity.id) {
+    throw new Error("Controller identity not initialized");
+  }
+  if (!pairedTarget || !pairedTarget.id) {
+    throw new Error("No paired Target found in vault");
   }
 
-  const cmdId = parts.at(0);
-  const operation = parts.at(1);
-  const reqId = parts.at(2);
-  const tsStr = parts.at(3);
-  const ctrlId = parts.at(4);
-  const tgtId = parts.at(5);
+  const parts = rawCmd.split("|");
+  let cmdId, reqId, tsStr, ctrlId, tgtId;
 
-  if (!/^[A-Za-z0-9_-]{1,16}$/.test(cmdId)) throw new Error("Invalid COMMAND ID format");
-  if (operation !== "OPEN") throw new Error("Invalid OPERATION");
+  if (parts.length === 1) {
+    // Shortcut passed only COMMAND_ID (e.g. "03") -> Vault fills remaining 4 fields
+    cmdId = parts[0].trim();
+    reqId = generateRequestId();
+    tsStr = String(Date.now());
+    ctrlId = activeIdentity.id;
+    tgtId = pairedTarget.id;
+  } else if (parts.length === 5) {
+    // Full 5-field payload passed: COMMAND_ID|REQUEST_ID|TIMESTAMP|CONTROLLER_ID|TARGET_ID
+    cmdId = parts[0];
+    reqId = parts[1];
+    tsStr = parts[2];
+    ctrlId = parts[3];
+    tgtId = parts[4];
+  } else {
+    throw new Error("Malformed schema: expected COMMAND_ID or 5 pipe-delimited fields");
+  }
+
+  if (!/^[A-Za-z0-9_-]{1,16}$/.test(cmdId)) throw new Error("Invalid COMMAND_ID format");
   if (!/^[A-Za-z0-9!@#$%^&*_-]{4,24}$/.test(reqId)) throw new Error("Invalid REQUEST_ID format");
   if (!/^\d{13}$/.test(tsStr)) throw new Error("TIMESTAMP must be a 13-digit millisecond integer");
   if (!/^C[0-9A-F]{14}$/.test(ctrlId)) throw new Error("Invalid CONTROLLER_ID format");
@@ -585,22 +481,27 @@ function validateAndParseCommand(rawCmd) {
     throw new Error("Command timestamp outside allowed 5-minute freshness window");
   }
 
-  if (!activeIdentity || ctrlId !== activeIdentity.id) {
-    throw new Error("CONTROLLER_ID mismatch: URL says '" + ctrlId + "', vault is '" + (activeIdentity ? activeIdentity.id : "none") + "'");
+  if (ctrlId !== activeIdentity.id) {
+    throw new Error("CONTROLLER_ID mismatch: got '" + ctrlId + "', vault is '" + activeIdentity.id + "'");
   }
-  if (!pairedTarget || tgtId !== pairedTarget.id) {
-    throw new Error("TARGET_ID mismatch: URL says '" + tgtId + "', paired target is '" + (pairedTarget ? pairedTarget.id : "none") + "'");
+  if (tgtId !== pairedTarget.id) {
+    throw new Error("TARGET_ID mismatch: got '" + tgtId + "', paired target is '" + pairedTarget.id + "'");
   }
 
-  return { cmdId: cmdId, operation: operation, reqId: reqId, tsMillis: tsMillis, ctrlId: ctrlId, tgtId: tgtId };
+  const cmdPlain = [cmdId, reqId, tsStr, ctrlId, tgtId].join("|");
+  return { cmdId: cmdId, reqId: reqId, tsMillis: tsMillis, ctrlId: ctrlId, tgtId: tgtId, cmdPlain: cmdPlain };
 }
 
-/* --- 7. URL Command Handler, Scrubbing & Crypto Dispatch --- */
+/* --- 7. URL Command Handler (#cmd=...&via=...), Scrubbing & Crypto Dispatch --- */
 async function processUrlCommand() {
   const hash = window.location.hash;
-  if (!hash.startsWith("#cmd=")) return;
+  if (!hash || hash.length < 2) return;
 
-  const rawHashPayload = hash.slice(5);
+  const params = new URLSearchParams(hash.slice(1));
+  const rawCmdParam = params.get("cmd");
+  if (!rawCmdParam) return;
+  const viaChannel = (params.get("via") || "").trim().toLowerCase();
+
   history.replaceState(null, "", window.location.pathname + window.location.search);
 
   const card = document.getElementById("dispatchCard");
@@ -609,24 +510,18 @@ async function processUrlCommand() {
   const wireEl = document.getElementById("wirePacket");
 
   try {
-    const cmdPlain = decodeURIComponent(rawHashPayload);
-    const parsed = validateAndParseCommand(cmdPlain);
-    
+    const parsed = validateAndParseCommand(rawCmdParam);
+
     await purgeExpiredRequestIds();
-    
     if (await hasRecentRequestId(parsed.reqId)) {
       throw new Error("Replay detected: Request ID '" + parsed.reqId + "' was already processed");
     }
-    
     await rememberRequestId(parsed.reqId);
 
     metaEl.style.color = "var(--ok)";
     metaEl.textContent =
-      "Verified Cmd [" + parsed.cmdId + "] " +
-      parsed.operation +
-      " | Req: " + parsed.reqId +
-      " | " + parsed.ctrlId +
-      " -> " + parsed.tgtId;
+      "Verified Cmd [" + parsed.cmdId + "] | Req: " + parsed.reqId +
+      " | " + parsed.ctrlId + " -> " + parsed.tgtId;
 
     const enc = new TextEncoder();
     const headerPrefix = "V1." + activeIdentity.id + "." + pairedTarget.id;
@@ -637,7 +532,7 @@ async function processUrlCommand() {
       targetPubUncompressed,
       { name: "ECDH", namedCurve: "P-256" },
       false,
-      new Array()
+      []
     );
 
     const sharedBits = await crypto.subtle.deriveBits(
@@ -659,7 +554,7 @@ async function processUrlCommand() {
     const cipherBuf = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv: iv, additionalData: enc.encode(headerPrefix) },
       aesKey,
-      enc.encode(cmdPlain)
+      enc.encode(parsed.cmdPlain)
     );
     const cipherBytes = new Uint8Array(cipherBuf);
 
@@ -691,6 +586,12 @@ async function processUrlCommand() {
       clearTimer = null;
     }, 60000);
 
+    if (viaChannel === "sms") {
+      sendViaSMS();
+    } else if (viaChannel === "wa" || viaChannel === "whatsapp") {
+      sendViaWhatsApp();
+    }
+
   } catch (e) {
     metaEl.style.color = "var(--err)";
     metaEl.textContent = "VALIDATION / CRYPTO REJECTED";
@@ -713,7 +614,7 @@ function sendViaSMS() {
 function sendViaWhatsApp() {
   if (!lastGeneratedPacket) return;
   const phoneNumber = getTargetPhone().replace(/[^0-9]/g, "");
-  const base = phoneNumber 
+  const base = phoneNumber
     ? "https://wa.me/" + phoneNumber + "?text=" 
     : "https://wa.me/";
   window.location.href = base + encodeURIComponent(lastGeneratedPacket);
@@ -767,7 +668,7 @@ async function startQRScanner() {
       try {
         const codes = await detector.detect(video);
         if (codes.length > 0) {
-          document.getElementById("targetJsonInput").value = codes.at(0).rawValue;
+          document.getElementById("targetJsonInput").value = codes[0].rawValue;
           stopQRScanner();
           await savePairedTarget();
           return;
