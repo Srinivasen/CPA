@@ -87,7 +87,8 @@
     <pre id="auditLog">Checking...</pre>
   </div>
 
-<script src="./qrcode.js"></script>
+<script src="./qrcodegen.js"></script>
+<script src="./decodeqr.js"></script>
 <script>
 const DB_NAME = "CarePing_Vault_V2";
 const DB_VERSION = 2;
@@ -652,8 +653,11 @@ async function startQRScanner() {
     stopQRScanner();
     return;
   }
-  if (!("BarcodeDetector" in window)) {
-    alert("Camera QR scanning requires BarcodeDetector. Paste the Android Target JSON bundle directly into the box above.");
+  const hasNative = "BarcodeDetector" in window;
+  const customDecoder = (typeof DecodeQR === "function") ? new DecodeQR() : null;
+
+  if (!hasNative && !customDecoder) {
+    alert("QR decoder not loaded. Paste the Android Target JSON bundle directly into the box above.");
     return;
   }
   try {
@@ -661,14 +665,31 @@ async function startQRScanner() {
     video.srcObject = activeScanStream;
     video.style.display = "block";
     await video.play();
-    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+
+    const detector = hasNative ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
     const scanLoop = async function() {
       if (!activeScanStream) return;
       try {
-        const codes = await detector.detect(video);
-        if (codes.length > 0) {
-          document.getElementById("targetJsonInput").value = codes[0].rawValue;
+        let rawValue = null;
+        if (detector) {
+          const codes = await detector.detect(video);
+          if (codes.length > 0) rawValue = codes[0].rawValue;
+        } else if (customDecoder && video.readyState === video.HAVE_ENOUGH_DATA) {
+          // Downscale high-res iPhone 4K camera frames for fast 60fps decoding
+          const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+          canvas.width = Math.round(video.videoWidth * scale);
+          canvas.height = Math.round(video.videoHeight * scale);
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const result = customDecoder.decode(imgData);
+          if (result && result.text) rawValue = result.text;
+        }
+
+        if (rawValue) {
+          document.getElementById("targetJsonInput").value = rawValue;
           stopQRScanner();
           await savePairedTarget();
           return;
