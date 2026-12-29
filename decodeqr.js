@@ -35,10 +35,10 @@ class DecodeQR {
       8:  [[242, 22, 4], [242, 24, 2], [242, 26, 6], [242, 22, 6]],
       9:  [[292, 22, 5], [292, 30, 2], [292, 24, 8], [292, 20, 8]],
       10: [[346, 26, 5], [346, 18, 4], [346, 28, 8], [346, 24, 8]],
-      11: [[404, 30, 5], [404, 20, 5], [404, 24, 11], [404, 28, 8]],
-      12: [[466, 22, 8], [466, 24, 5], [466, 28, 11], [466, 26, 10]],
-      13: [[532, 22, 9], [532, 26, 5], [532, 22, 16], [532, 24, 12]],
-      14: [[581, 24, 9], [581, 30, 5], [581, 24, 16], [581, 20, 16]]
+      11: [[404, 30, 5], [404, 20, 4], [404, 24, 11], [404, 28, 8]],
+      12: [[466, 22, 8], [466, 24, 4], [466, 28, 11], [466, 26, 10]],
+      13: [[532, 22, 9], [532, 26, 4], [532, 22, 16], [532, 24, 12]],
+      14: [[581, 24, 9], [581, 30, 4], [581, 24, 16], [581, 20, 16]]
     };
 
     // Alignment pattern center coordinates per version (ISO/IEC 18004 Annex E)
@@ -631,21 +631,22 @@ class DecodeQR {
           best = unmasked;
         }
       }
-      return best;
+      return { best, dist: bestDist };
     };
 
-    const m1 = matchBCH(c1);
-    const m2 = matchBCH(c2);
-    if (m1 === -1 && m2 === -1) {
+    const f1 = matchBCH(c1);
+    const f2 = matchBCH(c2);
+    if (f1.best === -1 && f2.best === -1) {
       this.lastDebug = "fmt miss dim=" + dim;
       return null;
     }
-    if (m1 !== -1 && m2 !== -1 && m1 !== m2) {
-      this.lastDebug = "fmt mismatch m1=" + m1 + " m2=" + m2;
+    // Give up only if the copies disagree and are equally reliable
+    if (f1.best !== f2.best && f1.dist === f2.dist) {
+      this.lastDebug = "fmt mismatch m1=" + f1.best + " m2=" + f2.best;
       return null;
     }
 
-    const bestMatch = m1 !== -1 ? m1 : m2;
+    const bestMatch = f1.dist < f2.dist ? f1.best : f2.best;
     return {
       ecLevel: (bestMatch >> 13) & 0x3,
       maskId: (bestMatch >> 10) & 0x7
@@ -860,7 +861,7 @@ class DecodeQR {
       const xi = this.GF_EXP[msg.length - 1 - pos];
       const xiInv = this.gfDiv(1, xi);
 
-      let errLocPrime = xi;
+      let errLocPrime = 1;
       for (const otherPos of errPos) {
         if (otherPos !== pos) {
           const xj = this.GF_EXP[msg.length - 1 - otherPos];
