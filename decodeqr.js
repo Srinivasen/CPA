@@ -150,8 +150,10 @@ class DecodeQR {
           }
 
           const { topLeft, topRight, bottomLeft, version } = ordered;
-          const candidateVersions = [version, version - 1, version + 1].filter(v => v >= 1 && v <= 14);
-
+          const candidateVersions 
+          = [version, version + 1, version + 2, version + 3, version - 1]
+          .filter(v => v >= 1 && v <= 14);
+          
           for (const v of candidateVersions) {
             const dim = 21 + 4 * (v - 1);
             const matrix = this.extractModuleMatrix(binary, width, height, topLeft, topRight, bottomLeft, dim, v);
@@ -439,21 +441,17 @@ class DecodeQR {
   /**
    * 6. FORMAT INFORMATION & BCH(15, 5) ERROR CORRECTION
    */
-    readFormatInfo(matrix, dim) {
-    // Flat pairs: r0, c0, r1, c1, ... (15 bit coordinates around top-left finder)
-    const flatCoords = [
+  readFormatInfo(matrix, dim) {
+    // Around Top-Left finder
+    const c1 = [
       8, 0,  8, 1,  8, 2,  8, 3,  8, 4,  8, 5,  8, 7,  8, 8,
       7, 8,  5, 8,  4, 8,  3, 8,  2, 8,  1, 8,  0, 8
     ];
-
-    let raw = 0;
-    for (let i = 0; i < 30; i += 2) {
-      const r = flatCoords[i];
-      const c = flatCoords[i + 1];
-      raw = (raw << 1) | matrix[r][c];
-    }
-    raw ^= 0x5412;
-
+    // Bottom-Left (col 8, rows dim-1..dim-7) + Top-Right (row 8, cols dim-8..dim-1)
+    const c2 = [
+      dim - 1, 8,  dim - 2, 8,  dim - 3, 8,  dim - 4, 8,  dim - 5, 8,  dim - 6, 8,  dim - 7, 8,
+      8, dim - 8,  8, dim - 7,  8, dim - 6,  8, dim - 5,  8, dim - 4,  8, dim - 3,  8, dim - 2, 8,  8, dim - 1
+    ];
 
     const VALID_FORMATS = [
       0x77c4, 0x72f3, 0x7daa, 0x789d, 0x662f, 0x6318, 0x6c41, 0x6976,
@@ -462,23 +460,29 @@ class DecodeQR {
       0x1689, 0x13be, 0x1ce7, 0x19d0, 0x0762, 0x0255, 0x0d0c, 0x083b
     ];
 
-    let bestMatch = -1;
-    let bestDist = 4;
-    for (let i = 0; i < VALID_FORMATS.length; i++) {
-      const unmasked = VALID_FORMATS[i] ^ 0x5412;
-      let diff = raw ^ unmasked;
-      let dist = 0;
-      while (diff) {
-        dist += diff & 1;
-        diff >>= 1;
+    const matchBCH = (coords) => {
+      let raw = 0;
+      for (let i = 0; i < 30; i += 2) {
+        raw = (raw << 1) | matrix[coords[i]][coords[i + 1]];
       }
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestMatch = unmasked;
+      raw ^= 0x5412;
+      let best = -1, bestDist = 3;
+      for (let i = 0; i < VALID_FORMATS.length; i++) {
+        const unmasked = VALID_FORMATS[i] ^ 0x5412;
+        let diff = raw ^ unmasked, dist = 0;
+        while (diff) { dist += diff & 1; diff >>= 1; }
+        if (dist < bestDist) { bestDist = dist; best = unmasked; }
       }
-    }
+      return best;
+    };
 
-    if (bestMatch === -1) return null;
+    const m1 = matchBCH(c1);
+    const m2 = matchBCH(c2);
+    // Require at least one valid match, and if both match they must agree
+    if (m1 === -1 && m2 === -1) return null;
+    if (m1 !== -1 && m2 !== -1 && m1 !== m2) return null;
+    const bestMatch = m1 !== -1 ? m1 : m2;
+
     return {
       ecLevel: (bestMatch >> 13) & 0x3,
       maskId: (bestMatch >> 10) & 0x7
