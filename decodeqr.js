@@ -109,6 +109,7 @@ class DecodeQR {
     // Pass 1: Standard dark modules on light background
     const standardResult = this.tryDecodeBinary(binary, width, height);
     if (standardResult) return standardResult;
+    const pass1Debug = this.lastDebug;
 
     // Pass 2: Inverted light/neon modules on dark background
     const invertedBinary = new Uint8Array(binary.length);
@@ -116,7 +117,14 @@ class DecodeQR {
       invertedBinary[i] = binary[i] ^ 1;
     }
 
-    return this.tryDecodeBinary(invertedBinary, width, height);
+    const invResult = this.tryDecodeBinary(invertedBinary, width, height);
+    if (invResult) return invResult;
+
+    // Keep Pass 1 status if Pass 2 didn't even find 3 eyes
+    if (pass1Debug && pass1Debug.startsWith("v")) {
+      this.lastDebug = pass1Debug;
+    }
+    return null;
   }
 
   /**
@@ -140,38 +148,38 @@ class DecodeQR {
             continue;
           }
 
-          const { topLeft, topRight, bottomLeft, version, dimension } = ordered;
-          if (version < 1 || version > 14) {
-            this.lastDebug = "v" + version + " out of range";
-            continue;
-          }
+          const { topLeft, topRight, bottomLeft, version } = ordered;
+          const candidateVersions = [version, version - 1, version + 1].filter(v => v >= 1 && v <= 14);
 
-          const matrix = this.extractModuleMatrix(binary, width, height, topLeft, topRight, bottomLeft, dimension, version);
-          const formatInfo = this.readFormatInfo(matrix, dimension);
-          if (!formatInfo) {
-            this.lastDebug = "v" + version + " format fail";
-            continue;
-          }
+          for (const v of candidateVersions) {
+            const dim = 21 + 4 * (v - 1);
+            const matrix = this.extractModuleMatrix(binary, width, height, topLeft, topRight, bottomLeft, dim, v);
+            const formatInfo = this.readFormatInfo(matrix, dim);
+            if (!formatInfo) {
+              this.lastDebug = "v" + v + " format fail";
+              continue;
+            }
 
-          const { ecLevel, maskId } = formatInfo;
-          const rawCodewords = this.readCodewords(matrix, dimension, maskId, version);
-          const correctedBytes = this.correctErrors(rawCodewords, version, ecLevel);
-          if (!correctedBytes) {
-            this.lastDebug = "v" + version + " RS fail";
-            continue;
-          }
+            const { ecLevel, maskId } = formatInfo;
+            const rawCodewords = this.readCodewords(matrix, dim, maskId, v);
+            const correctedBytes = this.correctErrors(rawCodewords, v, ecLevel);
+            if (!correctedBytes) {
+              this.lastDebug = "v" + v + " RS fail";
+              continue;
+            }
 
-          const text = this.parseBitStream(correctedBytes, version);
-          if (text) {
-            return {
-              text,
-              version,
-              corners: {
-                topLeft: { x: topLeft.x, y: topLeft.y },
-                topRight: { x: topRight.x, y: topRight.y },
-                bottomLeft: { x: bottomLeft.x, y: bottomLeft.y }
-              }
-            };
+            const text = this.parseBitStream(correctedBytes, v);
+            if (text) {
+              return {
+                text,
+                version: v,
+                corners: {
+                  topLeft: { x: topLeft.x, y: topLeft.y },
+                  topRight: { x: topRight.x, y: topRight.y },
+                  bottomLeft: { x: bottomLeft.x, y: bottomLeft.y }
+                }
+              };
+            }
           }
         }
       }
@@ -332,22 +340,22 @@ class DecodeQR {
     else if (d02 >= d01 && d02 >= d12) { topLeft = pts[1]; pA = pts[0]; pB = pts[2]; }
     else { topLeft = pts[2]; pA = pts[0]; pB = pts[1]; }
 
-    // Cross product determines which is Top-Right vs Bottom-Left
     const cross = (pA.x - topLeft.x) * (pB.y - topLeft.y) - (pA.y - topLeft.y) * (pB.x - topLeft.x);
     const topRight = cross > 0 ? pA : pB;
     const bottomLeft = cross > 0 ? pB : pA;
 
-    // Ensure the two legs from topLeft are roughly equal length (within 35%)
     const leg1 = Math.hypot(topRight.x - topLeft.x, topRight.y - topLeft.y);
     const leg2 = Math.hypot(bottomLeft.x - topLeft.x, bottomLeft.y - topLeft.y);
-    if (Math.abs(leg1 - leg2) > Math.max(leg1, leg2) * 0.35) return null;
+    if (leg1 < 40 || leg2 < 40) return null; // Ignore tiny background noise
+    if (Math.abs(leg1 - leg2) > Math.max(leg1, leg2) * 0.30) return null;
 
     const moduleSize = (topLeft.modSize + topRight.modSize + bottomLeft.modSize) / 3;
-    const spanModules = Math.round(Math.hypot(topRight.x - topLeft.x, topRight.y - topLeft.y) / moduleSize);
-    const dimension = spanModules + 7;
+    const avgSpan = (leg1 + leg2) / 2;
+    const dimension = Math.round(avgSpan / moduleSize) + 7;
     const version = Math.round((dimension - 21) / 4) + 1;
-    const exactDim = 21 + 4 * (version - 1);
+    if (version < 1 || version > 14) return null;
 
+    const exactDim = 21 + 4 * (version - 1);
     return { topLeft, topRight, bottomLeft, moduleSize, version, dimension: exactDim };
   }
 
