@@ -499,35 +499,42 @@ class DecodeQR {
    * where (0,0)=TL(3.5,3.5), (1,0)=TR(dim-3.5,3.5), (1,1)=Align(dim-6.5,dim-6.5), (0,1)=BL(3.5,dim-3.5)
    */
   sampleWithInnerHomography(binary, width, height, dim, H, alignDist, span) {
-    // Source quad in normalized module space: (0,0), (1,0), (k,k), (0,1)
-    // Maps to unit square (0,0), (1,0), (1,1), (0,1) via inverse of computeHomography(0,0, 1,0, k,k, 0,1)
     const k = alignDist / span;
-    const g0 = (1 - k) / k; // Since dx3 = 1 - k, dy3 = 1 - k, det = k^2 -> g = h = (1 - k) / k
-    // Forward map from unit square (u,v) -> module space (mx,my) has g = h = (1 - k)/k, a = b = 1/k:
-    // mx = (u / k) / (g0*(u + v) + 1),  my = (v / k) / (g0*(u + v) + 1)
-    // Inverting that exact projective map gives (mx, my) -> (u, v):
-    const matrix = Array.from({ length: dim }, () => new Uint8Array(dim));
+    const S = this.computeHomography(0, 0, 1, 0, k, k, 0, 1);
+    if (!S) return null;
 
+    // Adjugate of S maps normalized module space (mx, my) -> unit square (u, v)
+    const [a, b, c, d, e, f, g, h] = S;
+    const S_inv = [
+      e - f * h, c * h - b, b * f - c * e,
+      f * g - d, a - c * g, c * d - a * f,
+      d * h - e * g, b * g - a * h, a * e - b * d
+    ];
+
+    // Multiply D (unit square -> image pixels) * S_inv (module space -> unit square)
+    const D = [H[0], H[1], H[2], H[3], H[4], H[5], H[6], H[7], 1];
+    const M = new Float64Array(9);
+    for (let r = 0; r < 3; r++) {
+      for (let col = 0; col < 3; col++) {
+        M[r * 3 + col] = D[r * 3] * S_inv[col] + D[r * 3 + 1] * S_inv[3 + col] + D[r * 3 + 2] * S_inv[6 + col];
+      }
+    }
+
+    const matrix = Array.from({ length: dim }, () => new Uint8Array(dim));
     for (let r = 0; r < dim; r++) {
       const my = (r + 0.5 - 3.5) / span;
-      for (let c = 0; c < dim; c++) {
-        const mx = (c + 0.5 - 3.5) / span;
-        const denom = 1 - (1 - k) * (mx + my);
-        if (Math.abs(denom) < 1e-6) continue;
-        const u = (k * mx) / denom;
-        const v = (k * my) / denom;
-
-        const w = H[6] * u + H[7] * v + 1;
-        const px = Math.round((H[0] * u + H[1] * v + H[2]) / w);
-        const py = Math.round((H[3] * u + H[4] * v + H[5]) / w);
+      for (let c0 = 0; c0 < dim; c0++) {
+        const mx = (c0 + 0.5 - 3.5) / span;
+        const w = M[6] * mx + M[7] * my + M[8];
+        const px = Math.round((M[0] * mx + M[1] * my + M[2]) / w);
+        const py = Math.round((M[3] * mx + M[4] * my + M[5]) / w);
         if (px >= 0 && px < width && py >= 0 && py < height) {
-          matrix[r][c] = binary[py * width + px];
+          matrix[r][c0] = binary[py * width + px];
         }
       }
     }
     return matrix;
   }
-
 
   /**
    * Searches for the 5x5 Alignment Pattern (1-0-1-0-1 cross profile)
