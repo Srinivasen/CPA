@@ -126,33 +126,42 @@ class DecodeQR {
     const finders = this.locateFinderPatterns(binary, width, height);
     if (finders.length < 3) return null;
 
-    const ordered = this.orderFinderPatterns(finders);
-    if (!ordered) return null;
+    // Try combinations of top candidates in case 1 stray background pattern sneaks in
+    const limit = Math.min(finders.length, 5);
+    for (let i = 0; i < limit - 2; i++) {
+      for (let j = i + 1; j < limit - 1; j++) {
+        for (let k = j + 1; k < limit; k++) {
+          const ordered = this.orderFinderPatterns([finders[i], finders[j], finders[k]]);
+          if (!ordered) continue;
 
-    const { topLeft, topRight, bottomLeft, version, dimension } = ordered;
-    if (version < 1 || version > 14) return null;
+          const { topLeft, topRight, bottomLeft, version, dimension } = ordered;
+          if (version < 1 || version > 14) continue;
 
-    const matrix = this.extractModuleMatrix(binary, width, height, topLeft, topRight, bottomLeft, dimension, version);
-    const formatInfo = this.readFormatInfo(matrix, dimension);
-    if (!formatInfo) return null;
+          const matrix = this.extractModuleMatrix(binary, width, height, topLeft, topRight, bottomLeft, dimension, version);
+          const formatInfo = this.readFormatInfo(matrix, dimension);
+          if (!formatInfo) continue;
 
-    const { ecLevel, maskId } = formatInfo;
-    const rawCodewords = this.readCodewords(matrix, dimension, maskId, version);
-    const correctedBytes = this.correctErrors(rawCodewords, version, ecLevel);
-    if (!correctedBytes) return null;
+          const { ecLevel, maskId } = formatInfo;
+          const rawCodewords = this.readCodewords(matrix, dimension, maskId, version);
+          const correctedBytes = this.correctErrors(rawCodewords, version, ecLevel);
+          if (!correctedBytes) continue;
 
-    const text = this.parseBitStream(correctedBytes, version);
-    if (!text) return null;
-
-    return {
-      text,
-      version,
-      corners: {
-        topLeft: { x: topLeft.x, y: topLeft.y },
-        topRight: { x: topRight.x, y: topRight.y },
-        bottomLeft: { x: bottomLeft.x, y: bottomLeft.y }
+          const text = this.parseBitStream(correctedBytes, version);
+          if (text) {
+            return {
+              text,
+              version,
+              corners: {
+                topLeft: { x: topLeft.x, y: topLeft.y },
+                topRight: { x: topRight.x, y: topRight.y },
+                bottomLeft: { x: bottomLeft.x, y: bottomLeft.y }
+              }
+            };
+          }
+        }
       }
-    };
+    }
+    return null;
   }
 
   /**
@@ -204,7 +213,7 @@ class DecodeQR {
    */
   locateFinderPatterns(binary, width, height) {
     const candidates = [];
-    const skip = Math.max(1, Math.floor(height / 180));
+    const skip = Math.max(1, Math.floor(height / 240));
 
     for (let y = 0; y < height; y += skip) {
       const counts = [0, 0, 0, 0, 0];
@@ -240,7 +249,11 @@ class DecodeQR {
         }
       }
     }
-    return candidates.sort((a, b) => b.count - a.count).slice(0, 4);
+
+    // Require at least 2 scanline hits per eye to eliminate single-line noise
+    const confirmed = candidates.filter(c => c.count >= 2);
+    confirmed.sort((a, b) => b.count - a.count);
+    return confirmed.slice(0, 6);
   }
 
   checkRatio(c) {
@@ -308,6 +321,11 @@ class DecodeQR {
     const cross = (pA.x - topLeft.x) * (pB.y - topLeft.y) - (pA.y - topLeft.y) * (pB.x - topLeft.x);
     const topRight = cross > 0 ? pA : pB;
     const bottomLeft = cross > 0 ? pB : pA;
+
+    // Ensure the two legs from topLeft are roughly equal length (within 35%)
+    const leg1 = Math.hypot(topRight.x - topLeft.x, topRight.y - topLeft.y);
+    const leg2 = Math.hypot(bottomLeft.x - topLeft.x, bottomLeft.y - topLeft.y);
+    if (Math.abs(leg1 - leg2) > Math.max(leg1, leg2) * 0.35) return null;
 
     const moduleSize = (topLeft.modSize + topRight.modSize + bottomLeft.modSize) / 3;
     const spanModules = Math.round(Math.hypot(topRight.x - topLeft.x, topRight.y - topLeft.y) / moduleSize);
