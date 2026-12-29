@@ -344,6 +344,39 @@ async function initIdentity() {
     renderQRCode(document.getElementById("qrCanvas"), JSON.stringify(pubObj));
   }
 
+    if (typeof renderQRCode === "function") {
+    const bundleStr = JSON.stringify(pubObj);
+    renderQRCode(document.getElementById("qrCanvas"), bundleStr);
+
+    // Self-test DecodeQR against our own rendered Controller QR
+    if (typeof DecodeQR === "function") {
+      const svgEl = document.querySelector("#qrCanvas svg");
+      if (svgEl) {
+        const xml = new XMLSerializer().serializeToString(svgEl);
+        const img = new Image();
+        img.onload = function() {
+          const c = document.createElement("canvas");
+          c.width = 500;
+          c.height = 500;
+          const cx = c.getContext("2d");
+          cx.fillStyle = "#ffffff";
+          cx.fillRect(0, 0, 500, 500);
+          cx.drawImage(img, 40, 40, 420, 420);
+          const testRes = new DecodeQR().decode(cx.getImageData(0, 0, 500, 500));
+          const auditEl = document.getElementById("auditLog");
+          if (testRes && testRes.text === bundleStr) {
+            auditEl.textContent += "\n[PASS] DecodeQR Self-Test: v" + testRes.version + " decoded (" + testRes.text.length + " chars)";
+          } else {
+            const dec = new DecodeQR();
+            dec.decode(cx.getImageData(0, 0, 500, 500));
+            auditEl.textContent += "\n[FAIL] DecodeQR Self-Test: " + (dec.lastDebug || "null");
+          }
+        };
+        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+      }
+    }
+  }
+
   const logs = [];
   const checks = [
     ["ECDSA Signing Key", rec.signKeyPair.privateKey],
