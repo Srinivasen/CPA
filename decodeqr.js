@@ -4,20 +4,25 @@
  *
  * Original algorithm implemented from ISO/IEC 18004 specification in Public Domain.
  * Written and maintained by <Srinivasen> — modern ES6+ API, integral-image
- * adaptive thresholding, inverted color support, styled/logo QR recovery,
- * and full GF(256) Reed-Solomon error correction.
+ * 
+ * Implements ISO/IEC 18004:
+ *  - Integral-image adaptive thresholding (standard & inverted polarity)
+ *  - 2-pass horizontal/vertical 1:1:3:1:1 finder pattern localization
+ *  - 3x3 Projective Homography perspective grid sampler
+ *  - Dual-copy BCH(15, 5) format information verification
+ *  - Full GF(2^8) Berlekamp-Massey + Forney Reed-Solomon error correction
  *
  * License: Public Domain (CC0) | No external dependencies.
  */
-
 
 class DecodeQR {
   constructor() {
     this.GF_EXP = new Uint8Array(512);
     this.GF_LOG = new Uint8Array(256);
+    this.lastDebug = "";
     this.initGaloisField();
 
-    // Standard QR capacity table (ISO/IEC 18004 Table 9): 
+    // ISO/IEC 18004 Table 9:
     // [Version][EC_Level (0=M, 1=L, 2=H, 3=Q)] -> [totalCodewords, ecCodewordsPerBlock, numBlocks]
     this.VERSION_TABLE = {
       1:  [[26, 10, 1], [26, 7, 1], [26, 17, 1], [26, 13, 1]],
@@ -36,17 +41,17 @@ class DecodeQR {
       14: [[581, 24, 9], [581, 30, 5], [581, 24, 16], [581, 20, 16]]
     };
 
-    // Alignment pattern center coordinates per version (using new Array to avoid markdown stripping)
+    // Alignment pattern center coordinates per version (ISO/IEC 18004 Annex E)
     this.ALIGNMENT_POSITIONS = {
-      1: [],
-      2: new Array(6, 18),
-      3: new Array(6, 22),
-      4: new Array(6, 26),
-      5: new Array(6, 30),
-      6: new Array(6, 34),
-      7: new Array(6, 22, 38),
-      8: new Array(6, 24, 42),
-      9: new Array(6, 26, 46),
+      1:  new Array(),
+      2:  new Array(6, 18),
+      3:  new Array(6, 22),
+      4:  new Array(6, 26),
+      5:  new Array(6, 30),
+      6:  new Array(6, 34),
+      7:  new Array(6, 22, 38),
+      8:  new Array(6, 24, 42),
+      9:  new Array(6, 26, 46),
       10: new Array(6, 28, 50),
       11: new Array(6, 30, 54),
       12: new Array(6, 32, 58),
@@ -100,8 +105,9 @@ class DecodeQR {
     return y;
   }
 
-  /**
-   * MAIN ENTRY POINT (Supports both Standard Dark-on-Light and Inverted Light-on-Dark QR codes)
+    /**
+   * 2. MAIN ENTRY POINT
+   * Supports both standard dark-on-light and inverted light-on-dark QR codes.
    */
   decode(imageData) {
     const { data, width, height } = imageData;
@@ -112,7 +118,7 @@ class DecodeQR {
     if (standardResult) return standardResult;
     const pass1Debug = this.lastDebug;
 
-    // Pass 2: Inverted light/neon modules on dark background
+    // Pass 2: Inverted light modules on dark background
     const invertedBinary = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
       invertedBinary[i] = binary[i] ^ 1;
@@ -121,7 +127,7 @@ class DecodeQR {
     const invResult = this.tryDecodeBinary(invertedBinary, width, height);
     if (invResult) return invResult;
 
-    // Keep Pass 1 status if Pass 2 didn't even find 3 eyes
+    // Preserve Pass 1 version telemetry if Pass 2 did not reach version decoding
     if (pass1Debug && pass1Debug.startsWith("v")) {
       this.lastDebug = pass1Debug;
     }
@@ -129,7 +135,7 @@ class DecodeQR {
   }
 
   /**
-   * Runs the geometric and Reed-Solomon pipeline on a binarized frame
+   * Runs geometric, homography, format, Reed-Solomon, and bitstream decoding
    */
   tryDecodeBinary(binary, width, height) {
     const finders = this.locateFinderPatterns(binary, width, height);
@@ -138,7 +144,7 @@ class DecodeQR {
       return null;
     }
 
-    // Try combinations of top candidates in case 1 stray background pattern sneaks in
+    // Test combinations of top finder candidates to filter out stray background hits
     const limit = Math.min(finders.length, 5);
     for (let i = 0; i < limit - 2; i++) {
       for (let j = i + 1; j < limit - 1; j++) {
@@ -150,13 +156,15 @@ class DecodeQR {
           }
 
           const { topLeft, topRight, bottomLeft, version } = ordered;
-          const candidateVersions 
-          = [version, version + 1, version + 2, version + 3, version - 1]
-          .filter(v => v >= 1 && v <= 14);
-          
+          // Check neighboring versions in case screen glare widened finder module size
+          const candidateVersions = [version, version + 1, version + 2, version - 1, version + 3]
+            .filter((v, idx, arr) => v >= 1 && v <= 14 && arr.indexOf(v) === idx);
+
           for (const v of candidateVersions) {
             const dim = 21 + 4 * (v - 1);
             const matrix = this.extractModuleMatrix(binary, width, height, topLeft, topRight, bottomLeft, dim, v);
+            if (!matrix) continue;
+
             const formatInfo = this.readFormatInfo(matrix, dim);
             if (!formatInfo) {
               this.lastDebug = "v" + v + " format fail";
@@ -191,8 +199,8 @@ class DecodeQR {
   }
 
   /**
-   * 2. INTEGRAL-IMAGE ADAPTIVE THRESHOLDING
-   * Handles colored QR backgrounds, gradients, shadows, and stylized art contrast.
+   * 3. INTEGRAL-IMAGE ADAPTIVE THRESHOLDING
+   * Compensates for uneven screen brightness, shadows, and colored tints.
    */
   adaptiveThreshold(rgba, width, height) {
     const gray = new Uint8Array(width * height);
@@ -202,7 +210,6 @@ class DecodeQR {
       let rowSum = 0;
       for (let x = 0; x < width; x++) {
         const idx = (y * width + x) * 4;
-        // Weighted luminance resistant to colored art tints
         const lum = (rgba[idx] * 77 + rgba[idx + 1] * 150 + rgba[idx + 2] * 29) >> 8;
         gray[y * width + x] = lum;
         rowSum += lum;
@@ -227,22 +234,22 @@ class DecodeQR {
           (x1 > 0 ? integral[y2 * width + (x1 - 1)] : 0) +
           (y1 > 0 && x1 > 0 ? integral[(y1 - 1) * width + (x1 - 1)] : 0);
 
-        // 0.88 factor biases slightly toward dark modules so thin stylized dots register cleanly
-        binary[y * width + x] = gray[y * width + x] * count < sum * 0.88 ? 1 : 0;
+        binary[y * width + x] = gray[y * width + x] * count < sum * 0.90 ? 1 : 0;
       }
     }
     return binary;
   }
 
-  /**
-   * 3. 1:1:3:1:1 FINDER PATTERN SCANNER
+    /**
+   * 4. 2-PASS 1:1:3:1:1 FINDER PATTERN SCANNER (ZXing / jsQR Refinement)
+   * Scans horizontally, verifies vertically, then re-centers horizontally at the refined Y.
    */
   locateFinderPatterns(binary, width, height) {
     const candidates = [];
     const skip = Math.max(1, Math.floor(height / 240));
 
     for (let y = 0; y < height; y += skip) {
-      const counts = [0, 0, 0, 0, 0];
+      const counts = Uint32Array.of(0, 0, 0, 0, 0);
       let state = 0;
 
       for (let x = 0; x < width; x++) {
@@ -258,11 +265,16 @@ class DecodeQR {
             counts[state]++;
           } else {
             if (this.checkRatio(counts)) {
-              const totalWidth = counts.reduce((a, b) => a + b, 0);
-              const centerX = x - totalWidth / 2;
-              const centerY = this.crossCheckVertical(binary, width, height, Math.floor(centerX), y, counts[2], totalWidth);
-              if (centerY !== null) {
-                this.addCandidate(candidates, centerX, centerY, totalWidth / 7);
+              const totalWidth = counts[0] + counts[1] + counts[2] + counts[3] + counts[4];
+              const estX = x - totalWidth / 2;
+              const vCheck = this.crossCheckVertical(binary, width, height, Math.floor(estX), y, counts[2], totalWidth);
+              if (vCheck !== null) {
+                // Re-center horizontally at the vertical center to eliminate off-axis drift
+                const hCheck = this.crossCheckHorizontal(binary, width, Math.floor(estX), Math.floor(vCheck.center), counts[2], totalWidth);
+                if (hCheck !== null) {
+                  const modSize = (vCheck.total + hCheck.total) / 14;
+                  this.addCandidate(candidates, hCheck.center, vCheck.center, modSize);
+                }
               }
             }
             counts[0] = counts[2];
@@ -276,7 +288,7 @@ class DecodeQR {
       }
     }
 
-    // Require at least 2 scanline hits per eye to eliminate single-line noise
+    // Require at least 2 scanline hits per eye to discard single-line noise
     const confirmed = candidates.filter(c => c.count >= 2);
     confirmed.sort((a, b) => b.count - a.count);
     return confirmed.slice(0, 6);
@@ -286,7 +298,7 @@ class DecodeQR {
     const total = c[0] + c[1] + c[2] + c[3] + c[4];
     if (total < 7) return false;
     const mod = total / 7;
-    const maxVar = mod * 0.65; // Generous tolerance for stylized/rounded finder eyes
+    const maxVar = mod * 0.55;
     return (
       Math.abs(c[0] - mod) < maxVar &&
       Math.abs(c[1] - mod) < maxVar &&
@@ -297,7 +309,7 @@ class DecodeQR {
   }
 
   crossCheckVertical(binary, width, height, cx, startY, maxCenterCount, totalEst) {
-    const counts = [0, 0, 0, 0, 0];
+    const counts = Uint32Array.of(0, 0, 0, 0, 0);
     let y = startY;
     while (y >= 0 && binary[y * width + cx] === 1) { counts[2]++; y--; }
     if (y < 0) return null;
@@ -312,9 +324,31 @@ class DecodeQR {
     if (y >= height) return null;
     while (y < height && binary[y * width + cx] === 1 && counts[4] <= maxCenterCount) { counts[4]++; y++; }
 
-    const total = counts.reduce((a, b) => a + b, 0);
+    const total = counts[0] + counts[1] + counts[2] + counts[3] + counts[4];
     if (Math.abs(total - totalEst) > totalEst * 0.4) return null;
-    return this.checkRatio(counts) ? y - total / 2 : null;
+    return this.checkRatio(counts) ? { center: y - total / 2, total } : null;
+  }
+
+  crossCheckHorizontal(binary, width, startX, cy, maxCenterCount, totalEst) {
+    const counts = Uint32Array.of(0, 0, 0, 0, 0);
+    const rowOff = cy * width;
+    let x = startX;
+    while (x >= 0 && binary[rowOff + x] === 1) { counts[2]++; x--; }
+    if (x < 0) return null;
+    while (x >= 0 && binary[rowOff + x] === 0 && counts[1] <= maxCenterCount) { counts[1]++; x--; }
+    if (x < 0) return null;
+    while (x >= 0 && binary[rowOff + x] === 1 && counts[0] <= maxCenterCount) { counts[0]++; x--; }
+
+    x = startX + 1;
+    while (x < width && binary[rowOff + x] === 1) { counts[2]++; x++; }
+    if (x >= width) return null;
+    while (x < width && binary[rowOff + x] === 0 && counts[3] <= maxCenterCount) { counts[3]++; x++; }
+    if (x >= width) return null;
+    while (x < width && binary[rowOff + x] === 1 && counts[4] <= maxCenterCount) { counts[4]++; x++; }
+
+    const total = counts[0] + counts[1] + counts[2] + counts[3] + counts[4];
+    if (Math.abs(total - totalEst) > totalEst * 0.4) return null;
+    return this.checkRatio(counts) ? { center: x - total / 2, total } : null;
   }
 
   addCandidate(list, x, y, modSize) {
@@ -331,7 +365,7 @@ class DecodeQR {
   }
 
   /**
-   * 4. ORIENTATION & VERSION GEOMETRY
+   * 5. ORIENTATION & INITIAL VERSION GEOMETRY
    */
   orderFinderPatterns(pts) {
     const d01 = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -343,13 +377,14 @@ class DecodeQR {
     else if (d02 >= d01 && d02 >= d12) { topLeft = pts[1]; pA = pts[0]; pB = pts[2]; }
     else { topLeft = pts[2]; pA = pts[0]; pB = pts[1]; }
 
+    // Cross product determines Top-Right vs Bottom-Left in screen coordinates
     const cross = (pA.x - topLeft.x) * (pB.y - topLeft.y) - (pA.y - topLeft.y) * (pB.x - topLeft.x);
     const topRight = cross > 0 ? pA : pB;
     const bottomLeft = cross > 0 ? pB : pA;
 
     const leg1 = Math.hypot(topRight.x - topLeft.x, topRight.y - topLeft.y);
     const leg2 = Math.hypot(bottomLeft.x - topLeft.x, bottomLeft.y - topLeft.y);
-    if (leg1 < 40 || leg2 < 40) return null; // Ignore tiny background noise
+    if (leg1 < 40 || leg2 < 40) return null;
     if (Math.abs(leg1 - leg2) > Math.max(leg1, leg2) * 0.30) return null;
 
     const moduleSize = (topLeft.modSize + topRight.modSize + bottomLeft.modSize) / 3;
@@ -363,7 +398,36 @@ class DecodeQR {
   }
 
     /**
-   * 5. PERSPECTIVE GRID SAMPLER (Sub-Pixel Center Sampling for Dot/Rounded Modules)
+   * 6. 3x3 PROJECTIVE HOMOGRAPHY MATRIX (ZXing / jsQR Perspective Transform)
+   * Maps unit square [0,1]^2 -> quad [(x0,y0), (x1,y1), (x2,y2), (x3,y3)]
+   * Models true 3D camera tilt and foreshortening (1/w).
+   */
+  computeHomography(x0, y0, x1, y1, x2, y2, x3, y3) {
+    const dx1 = x1 - x2;
+    const dx2 = x3 - x2;
+    const dx3 = x0 - x1 + x2 - x3;
+    const dy1 = y1 - y2;
+    const dy2 = y3 - y2;
+    const dy3 = y0 - y1 + y2 - y3;
+
+    const det = dx1 * dy2 - dx2 * dy1;
+    if (Math.abs(det) < 1e-6) return null;
+
+    const g = (dx3 * dy2 - dx2 * dy3) / det;
+    const h = (dx1 * dy3 - dx3 * dy1) / det;
+    const a = x1 - x0 + g * x1;
+    const b = x3 - x0 + h * x3;
+    const c = x0;
+    const d = y1 - y0 + g * y1;
+    const e = y3 - y0 + h * y3;
+    const f = y0;
+
+    return [a, b, c, d, e, f, g, h];
+  }
+
+  /**
+   * 7. PERSPECTIVE MODULE SAMPLER
+   * Uses the 3 finder centers + bottom-right alignment pattern to solve exact 3x3 homography.
    */
   extractModuleMatrix(binary, width, height, tl, tr, bl, dim, version) {
     const span = dim - 7;
@@ -372,35 +436,49 @@ class DecodeQR {
     const vx = (bl.x - tl.x) / span;
     const vy = (bl.y - tl.y) / span;
 
+    // Default affine 4th corner (bottom-right finder equivalent at (dim-3.5, dim-3.5))
     let brX = tr.x + (bl.x - tl.x);
     let brY = tr.y + (bl.y - tl.y);
 
+    // Refine bottom-right perspective anchor using the actual 5x5 alignment pattern (Version >= 2)
     if (version >= 2) {
-      const alignCoord = dim - 7;
-      const estX = Math.round(tl.x + (alignCoord - 3.5) * ux + (alignCoord - 3.5) * vx);
-      const estY = Math.round(tl.y + (alignCoord - 3.5) * uy + (alignCoord - 3.5) * vy);
+      const alignDist = span - 3; // Distance from TL center (3.5) to BR alignment center (dim - 6.5)
+      const estX = Math.round(tl.x + alignDist * ux + alignDist * vx);
+      const estY = Math.round(tl.y + alignDist * uy + alignDist * vy);
       const refined = this.findAlignmentCenter(binary, width, height, estX, estY, Math.hypot(ux, uy));
+
       if (refined) {
-        const scale = span / (alignCoord - 3.5);
-        brX = tl.x + (refined.x - tl.x) * scale;
-        brY = tl.y + (refined.y - tl.y) * scale;
+        // Compute homography directly from the 4 known matrix points:
+        // TL=(3.5, 3.5), TR=(dim-3.5, 3.5), Align=(dim-6.5, dim-6.5), BL=(3.5, dim-3.5)
+        const H_inner = this.computeHomography(
+          tl.x, tl.y,
+          tr.x, tr.y,
+          refined.x, refined.y,
+          bl.x, bl.y
+        );
+        if (H_inner) {
+          return this.sampleWithInnerHomography(binary, width, height, dim, H_inner, alignDist, span);
+        }
       }
     }
 
+    // Fallback homography using the 4 outer corners of the QR grid
     const p00 = { x: tl.x - 3.5 * ux - 3.5 * vx, y: tl.y - 3.5 * uy - 3.5 * vy };
     const p10 = { x: tr.x + 3.5 * ux - 3.5 * vx, y: tr.y + 3.5 * uy - 3.5 * vy };
-    const p01 = { x: bl.x - 3.5 * ux + 3.5 * vx, y: bl.y - 3.5 * uy + 3.5 * vy };
     const p11 = { x: brX + 3.5 * ux + 3.5 * vx, y: brY + 3.5 * uy + 3.5 * vy };
+    const p01 = { x: bl.x - 3.5 * ux + 3.5 * vx, y: bl.y - 3.5 * uy + 3.5 * vy };
+
+    const H = this.computeHomography(p00.x, p00.y, p10.x, p10.y, p11.x, p11.y, p01.x, p01.y);
+    if (!H) return null;
 
     const matrix = Array.from({ length: dim }, () => new Uint8Array(dim));
-
     for (let r = 0; r < dim; r++) {
       const v = (r + 0.5) / dim;
       for (let c = 0; c < dim; c++) {
         const u = (c + 0.5) / dim;
-        const px = Math.round((1 - u) * (1 - v) * p00.x + u * (1 - v) * p10.x + (1 - u) * v * p01.x + u * v * p11.x);
-        const py = Math.round((1 - u) * (1 - v) * p00.y + u * (1 - v) * p10.y + (1 - u) * v * p01.y + u * v * p11.y);
-
+        const w = H[6] * u + H[7] * v + 1;
+        const px = Math.round((H[0] * u + H[1] * v + H[2]) / w);
+        const py = Math.round((H[3] * u + H[4] * v + H[5]) / w);
         if (px >= 0 && px < width && py >= 0 && py < height) {
           matrix[r][c] = binary[py * width + px];
         }
@@ -409,6 +487,39 @@ class DecodeQR {
     return matrix;
   }
 
+  /**
+   * Maps QR module coordinates (r + 0.5, c + 0.5) through the 4-point inner homography
+   * where (0,0)=TL(3.5,3.5), (1,0)=TR(dim-3.5,3.5), (1,1)=Align(dim-6.5,dim-6.5), (0,1)=BL(3.5,dim-3.5)
+   */
+  sampleWithInnerHomography(binary, width, height, dim, H, alignDist, span) {
+    // First map from QR module space (mx, my) to unit quad (u, v) where (1,1) is at (3.5 + alignDist)
+    const k = alignDist / span;
+    const matrix = Array.from({ length: dim }, () => new Uint8Array(dim));
+
+    for (let r = 0; r < dim; r++) {
+      const my = (r + 0.5 - 3.5) / span;
+      for (let c = 0; c < dim; c++) {
+        const mx = (c + 0.5 - 3.5) / span;
+        // Adjust projective parameter so (mx=1,my=0)->(1,0), (mx=0,my=1)->(0,1), (mx=k,my=k)->(1,1)
+        const denom = k + (1 - k) * (mx + my);
+        if (Math.abs(denom) < 1e-6) continue;
+        const u = mx / denom;
+        const v = my / denom;
+
+        const w = H[6] * u + H[7] * v + 1;
+        const px = Math.round((H[0] * u + H[1] * v + H[2]) / w);
+        const py = Math.round((H[3] * u + H[4] * v + H[5]) / w);
+        if (px >= 0 && px < width && py >= 0 && py < height) {
+          matrix[r][c] = binary[py * width + px];
+        }
+      }
+    }
+    return matrix;
+  }
+
+  /**
+   * Searches for the 5x5 Alignment Pattern (1-0-1-0-1 cross profile)
+   */
   findAlignmentCenter(binary, width, height, estX, estY, modSize) {
     const search = Math.ceil(modSize * 4);
     const s1 = Math.max(1, Math.round(modSize));
@@ -438,19 +549,21 @@ class DecodeQR {
     return null;
   }
 
-  /**
-   * 6. FORMAT INFORMATION & BCH(15, 5) ERROR CORRECTION
+    /**
+   * 8. FORMAT INFORMATION & DUAL-COPY BCH(15, 5) ERROR CORRECTION
+   * Checks both copies of the 15-bit format string (Top-Left and Bottom-Left/Top-Right).
    */
   readFormatInfo(matrix, dim) {
-    // Around Top-Left finder
+    // Copy 1: Around Top-Left finder pattern (15 coordinate pairs)
     const c1 = [
       8, 0,  8, 1,  8, 2,  8, 3,  8, 4,  8, 5,  8, 7,  8, 8,
       7, 8,  5, 8,  4, 8,  3, 8,  2, 8,  1, 8,  0, 8
     ];
-    // Bottom-Left (col 8, rows dim-1..dim-7) + Top-Right (row 8, cols dim-8..dim-1)
+
+    // Copy 2: Bottom-Left (col 8) + Top-Right (row 8) (15 coordinate pairs)
     const c2 = [
       dim - 1, 8,  dim - 2, 8,  dim - 3, 8,  dim - 4, 8,  dim - 5, 8,  dim - 6, 8,  dim - 7, 8,
-      8, dim - 8,  8, dim - 7,  8, dim - 6,  8, dim - 5,  8, dim - 4,  8, dim - 3,  8, dim - 2, 8,  8, dim - 1
+      8, dim - 8,  8, dim - 7,  8, dim - 6,  8, dim - 5,  8, dim - 4,  8, dim - 3,  8, dim - 2,  8, dim - 1
     ];
 
     const VALID_FORMATS = [
@@ -466,23 +579,31 @@ class DecodeQR {
         raw = (raw << 1) | matrix[coords[i]][coords[i + 1]];
       }
       raw ^= 0x5412;
-      let best = -1, bestDist = 3;
+
+      let best = -1;
+      let bestDist = 3; // Allow up to 2 bit errors per 15-bit format copy
       for (let i = 0; i < VALID_FORMATS.length; i++) {
         const unmasked = VALID_FORMATS[i] ^ 0x5412;
-        let diff = raw ^ unmasked, dist = 0;
-        while (diff) { dist += diff & 1; diff >>= 1; }
-        if (dist < bestDist) { bestDist = dist; best = unmasked; }
+        let diff = raw ^ unmasked;
+        let dist = 0;
+        while (diff) {
+          dist += diff & 1;
+          diff >>= 1;
+        }
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = unmasked;
+        }
       }
       return best;
     };
 
     const m1 = matchBCH(c1);
     const m2 = matchBCH(c2);
-    // Require at least one valid match, and if both match they must agree
     if (m1 === -1 && m2 === -1) return null;
     if (m1 !== -1 && m2 !== -1 && m1 !== m2) return null;
-    const bestMatch = m1 !== -1 ? m1 : m2;
 
+    const bestMatch = m1 !== -1 ? m1 : m2;
     return {
       ecLevel: (bestMatch >> 13) & 0x3,
       maskId: (bestMatch >> 10) & 0x7
@@ -490,7 +611,7 @@ class DecodeQR {
   }
 
   /**
-   * 7. ZIGZAG BITSTREAM EXTRACTION & UNMASKING
+   * 9. ZIGZAG BITSTREAM EXTRACTION & UNMASKING
    */
   readCodewords(matrix, dim, maskId, version) {
     const functionMask = this.buildFunctionMask(dim, version);
@@ -500,7 +621,7 @@ class DecodeQR {
     let dirUp = true;
 
     for (let col = dim - 1; col > 0; col -= 2) {
-      if (col === 6) col--;
+      if (col === 6) col--; // Skip vertical timing column
       for (let i = 0; i < dim; i++) {
         const row = dirUp ? dim - 1 - i : i;
         for (let offset = 0; offset < 2; offset++) {
@@ -522,6 +643,9 @@ class DecodeQR {
     return new Uint8Array(codewords);
   }
 
+  /**
+   * Marks finder patterns, separators, timing lines, alignment patterns, and version blocks
+   */
   buildFunctionMask(dim, version) {
     const mask = Array.from({ length: dim }, () => new Uint8Array(dim));
     const fill = (r1, c1, r2, c2) => {
@@ -532,12 +656,16 @@ class DecodeQR {
       }
     };
 
+    // Finder patterns + separators + format info areas
     fill(0, 0, 8, 8);
     fill(0, dim - 8, 8, dim - 1);
     fill(dim - 8, 0, dim - 1, 8);
+
+    // Timing patterns
     fill(6, 0, 6, dim - 1);
     fill(0, 6, dim - 1, 6);
 
+    // Alignment patterns
     const pos = this.ALIGNMENT_POSITIONS[version] || [];
     for (const r of pos) {
       for (const c of pos) {
@@ -546,6 +674,7 @@ class DecodeQR {
       }
     }
 
+    // Version information blocks (Versions 7+)
     if (version >= 7) {
       fill(0, dim - 11, 5, dim - 9);
       fill(dim - 11, 0, dim - 9, 5);
@@ -568,7 +697,8 @@ class DecodeQR {
   }
 
     /**
-   * 8. REED-SOLOMON ERROR CORRECTION (HEALS LOGOS, EMOJIS & ART OVERLAYS)
+   * 10. REED-SOLOMON ERROR CORRECTION
+   * De-interleaves codewords across blocks and repairs damaged bytes via GF(2^8).
    */
   correctErrors(rawCodewords, version, ecLevel) {
     const spec = this.VERSION_TABLE[version][ecLevel];
@@ -581,7 +711,7 @@ class DecodeQR {
     const numLongBlocks = dataTotal % numBlocks;
     const numShortBlocks = numBlocks - numLongBlocks;
 
-    const blocks = new Array();
+    const blocks = [];
     for (let i = 0; i < numBlocks; i++) {
       const dLen = shortBlockDataLen + (i >= numShortBlocks ? 1 : 0);
       blocks.push({
@@ -590,6 +720,7 @@ class DecodeQR {
       });
     }
 
+    // De-interleave data codewords
     let idx = 0;
     for (let i = 0; i < shortBlockDataLen; i++) {
       for (let b = 0; b < numBlocks; b++) {
@@ -599,12 +730,15 @@ class DecodeQR {
     for (let b = numShortBlocks; b < numBlocks; b++) {
       blocks[b].data[shortBlockDataLen] = rawCodewords[idx++];
     }
+
+    // De-interleave error correction codewords
     for (let i = 0; i < ecPerBlock; i++) {
       for (let b = 0; b < numBlocks; b++) {
         blocks[b].ec[i] = rawCodewords[idx++];
       }
     }
 
+    // Decode and repair each block
     const result = new Uint8Array(dataTotal);
     let outOffset = 0;
 
@@ -622,8 +756,11 @@ class DecodeQR {
     return result;
   }
 
+  /**
+   * Berlekamp-Massey + Chien Search + Forney Algorithm over GF(2^8)
+   */
   rsDecodeBlock(msg, nsym) {
-    // 1. Compute Syndromes
+    // 1. Compute syndromes
     const synd = new Uint8Array(nsym);
     let hasError = false;
     for (let i = 0; i < nsym; i++) {
@@ -632,7 +769,7 @@ class DecodeQR {
     }
     if (!hasError) return msg;
 
-    // 2. Berlekamp-Massey Algorithm to find Error Locator Polynomial
+    // 2. Berlekamp-Massey algorithm for Error Locator Polynomial
     let errLoc = Uint8Array.of(1);
     let oldLoc = Uint8Array.of(1);
 
@@ -641,14 +778,15 @@ class DecodeQR {
       for (let j = 1; j < errLoc.length; j++) {
         delta ^= this.gfMul(errLoc[errLoc.length - 1 - j], synd[i - j]);
       }
+
       const nextOld = new Uint8Array(oldLoc.length + 1);
       nextOld.set(oldLoc);
       oldLoc = nextOld;
 
       if (delta !== 0) {
         if (oldLoc.length > errLoc.length) {
-          const newLoc = oldLoc.map(v => this.gfMul(v, delta));
-          oldLoc = errLoc.map(v => this.gfDiv(v, delta));
+          const newLoc = oldLoc.map((v) => this.gfMul(v, delta));
+          oldLoc = errLoc.map((v) => this.gfDiv(v, delta));
           errLoc = newLoc;
         }
         for (let j = 0; j < oldLoc.length; j++) {
@@ -659,8 +797,8 @@ class DecodeQR {
 
     const numErrors = errLoc.length - 1;
     if (numErrors === 0 || numErrors * 2 > nsym) return null;
-    
-    // 3. Chien Search to find exact byte positions damaged by logo/art
+
+    // 3. Chien search for error byte positions
     const errPos = [];
     for (let i = 0; i < msg.length; i++) {
       if (this.gfPolyEval(errLoc, this.GF_EXP[255 - i]) === 0) {
@@ -669,7 +807,7 @@ class DecodeQR {
     }
     if (errPos.length !== numErrors) return null;
 
-    // 4. Forney Algorithm to calculate error magnitudes and restore original bytes
+    // 4. Forney algorithm to compute error magnitudes and repair
     const syndRev = new Uint8Array(synd).reverse();
     const errEval = this.gfPolyMul(syndRev, errLoc).slice(-nsym);
 
@@ -690,7 +828,7 @@ class DecodeQR {
       msg[pos] ^= magnitude;
     }
 
-    // Verify all syndromes are now 0 after repair
+    // 5. Verify zero syndromes after repair
     for (let i = 0; i < nsym; i++) {
       if (this.gfPolyEval(msg, this.GF_EXP[i]) !== 0) return null;
     }
@@ -698,7 +836,7 @@ class DecodeQR {
   }
 
   /**
-   * 9. BITSTREAM DECODER (Numeric, Alphanumeric, UTF-8 Byte, ECI)
+   * 11. BITSTREAM DECODER (Numeric, Alphanumeric, UTF-8 Byte, ECI)
    */
   parseBitStream(bytes, version) {
     let bitIdx = 0;
@@ -719,8 +857,9 @@ class DecodeQR {
 
     while (bitIdx + 4 <= bytes.length * 8) {
       const mode = readBits(4);
-      if (mode === 0) break;
+      if (mode === 0) break; // Terminator
 
+      // ECI mode
       if (mode === 7) {
         const first = readBits(8);
         if ((first & 0x80) !== 0) readBits(8);
@@ -728,6 +867,7 @@ class DecodeQR {
       }
 
       if (mode === 1) {
+        // Numeric mode
         const count = readBits(version < 10 ? 10 : 12);
         for (let i = 0; i < Math.floor(count / 3); i++) {
           output += String(readBits(10)).padStart(3, "0");
@@ -735,6 +875,7 @@ class DecodeQR {
         if (count % 3 === 2) output += String(readBits(7)).padStart(2, "0");
         else if (count % 3 === 1) output += String(readBits(4));
       } else if (mode === 2) {
+        // Alphanumeric mode
         const count = readBits(version < 10 ? 9 : 11);
         for (let i = 0; i < Math.floor(count / 2); i++) {
           const pair = readBits(11);
@@ -742,6 +883,7 @@ class DecodeQR {
         }
         if (count % 2 === 1) output += ALPHANUM[readBits(6)];
       } else if (mode === 4) {
+        // 8-bit Byte (UTF-8) mode
         const count = readBits(version < 10 ? 8 : 16);
         const rawChars = new Uint8Array(count);
         for (let i = 0; i < count; i++) rawChars[i] = readBits(8);
