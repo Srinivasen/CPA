@@ -218,7 +218,7 @@ class DecodeQR {
     }
 
     const binary = new Uint8Array(width * height);
-    const radius = Math.max(8, Math.floor(Math.min(width, height) / 16));
+    const radius = Math.max(8, Math.floor(Math.min(width, height) / 32));
 
     for (let y = 0; y < height; y++) {
       const y1 = Math.max(0, y - radius);
