@@ -661,7 +661,9 @@ async function startQRScanner() {
     return;
   }
   try {
-    activeScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    activeScanStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 1280 } }
+    });
     video.srcObject = activeScanStream;
     video.style.display = "block";
     await video.play();
@@ -669,38 +671,47 @@ async function startQRScanner() {
     const detector = hasNative ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    let lastScanTime = 0;
 
-    const scanLoop = async function() {
+    const scanLoop = async function(now) {
       if (!activeScanStream) return;
-      try {
-        let rawValue = null;
-        if (detector) {
-          const codes = await detector.detect(video);
-          if (codes.length > 0) rawValue = codes[0].rawValue;
-        } else if (customDecoder && video.readyState === video.HAVE_ENOUGH_DATA) {
-          // Downscale high-res iPhone 4K camera frames for fast 60fps decoding
-          const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-          canvas.width = Math.round(video.videoWidth * scale);
-          canvas.height = Math.round(video.videoHeight * scale);
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const result = customDecoder.decode(imgData);
-          if (result && result.text) rawValue = result.text;
-        }
+      // Throttle to ~6 scans/sec so iPhone CPU doesn't bog down on 960x960 frames
+      if (now - lastScanTime > 160 && video.readyState === video.HAVE_ENOUGH_DATA) {
+        lastScanTime = now;
+        try {
+          let rawValue = null;
+          if (detector) {
+            const codes = await detector.detect(video);
+            if (codes.length > 0) rawValue = codes[0].rawValue;
+          } else if (customDecoder) {
+            // Crop center square at 960x960 for sharp module resolution on dense V11/V12 QRs
+            const minDim = Math.min(video.videoWidth, video.videoHeight);
+            const sx = Math.floor((video.videoWidth - minDim) / 2);
+            const sy = Math.floor((video.videoHeight - minDim) / 2);
+            const targetSize = Math.min(960, minDim);
+            canvas.width = targetSize;
+            canvas.height = targetSize;
+            ctx.drawImage(video, sx, sy, minDim, minDim, 0, 0, targetSize, targetSize);
 
-        if (rawValue) {
-          document.getElementById("targetJsonInput").value = rawValue;
+            const imgData = ctx.getImageData(0, 0, targetSize, targetSize);
+            const result = customDecoder.decode(imgData);
+            if (result && result.text) rawValue = result.text;
+          }
+
+          if (rawValue) {
+            document.getElementById("targetJsonInput").value = rawValue.trim();
+            stopQRScanner();
+            return;
+          }
+        } catch (err) {
           stopQRScanner();
-          await savePairedTarget();
+          alert("QR scan error: " + err.message);
           return;
         }
-        requestAnimationFrame(scanLoop);
-      } catch (err) {
-        stopQRScanner();
-        alert("QR scan error: " + err.message);
       }
+      requestAnimationFrame(scanLoop);
     };
-    scanLoop();
+    requestAnimationFrame(scanLoop);
   } catch (e) {
     stopQRScanner();
     alert("Camera error: " + e.message);
