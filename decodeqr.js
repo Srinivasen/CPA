@@ -124,7 +124,10 @@ class DecodeQR {
    */
   tryDecodeBinary(binary, width, height) {
     const finders = this.locateFinderPatterns(binary, width, height);
-    if (finders.length < 3) return null;
+    if (finders.length < 3) {
+      this.lastDebug = "eyes=" + finders.length;
+      return null;
+    }
 
     // Try combinations of top candidates in case 1 stray background pattern sneaks in
     const limit = Math.min(finders.length, 5);
@@ -132,19 +135,31 @@ class DecodeQR {
       for (let j = i + 1; j < limit - 1; j++) {
         for (let k = j + 1; k < limit; k++) {
           const ordered = this.orderFinderPatterns([finders[i], finders[j], finders[k]]);
-          if (!ordered) continue;
+          if (!ordered) {
+            this.lastDebug = "eyes=" + finders.length + " (bad geometry)";
+            continue;
+          }
 
           const { topLeft, topRight, bottomLeft, version, dimension } = ordered;
-          if (version < 1 || version > 14) continue;
+          if (version < 1 || version > 14) {
+            this.lastDebug = "v" + version + " out of range";
+            continue;
+          }
 
           const matrix = this.extractModuleMatrix(binary, width, height, topLeft, topRight, bottomLeft, dimension, version);
           const formatInfo = this.readFormatInfo(matrix, dimension);
-          if (!formatInfo) continue;
+          if (!formatInfo) {
+            this.lastDebug = "v" + version + " format fail";
+            continue;
+          }
 
           const { ecLevel, maskId } = formatInfo;
           const rawCodewords = this.readCodewords(matrix, dimension, maskId, version);
           const correctedBytes = this.correctErrors(rawCodewords, version, ecLevel);
-          if (!correctedBytes) continue;
+          if (!correctedBytes) {
+            this.lastDebug = "v" + version + " RS fail";
+            continue;
+          }
 
           const text = this.parseBitStream(correctedBytes, version);
           if (text) {
@@ -384,20 +399,25 @@ class DecodeQR {
   }
 
   findAlignmentCenter(binary, width, height, estX, estY, modSize) {
-    const search = Math.ceil(modSize * 3);
-    const step = Math.max(1, Math.round(modSize));
+    const search = Math.ceil(modSize * 4);
+    const s1 = Math.max(1, Math.round(modSize));
+    const s2 = Math.max(2, Math.round(modSize * 2));
 
     for (let dy = -search; dy <= search; dy++) {
       for (let dx = -search; dx <= search; dx++) {
         const x = estX + dx;
         const y = estY + dy;
-        if (x > step && x < width - step && y > step && y < height - step) {
+        if (x > s2 && x < width - s2 && y > s2 && y < height - s2) {
           if (
             binary[y * width + x] === 1 &&
-            binary[(y - step) * width + x] === 0 &&
-            binary[(y + step) * width + x] === 0 &&
-            binary[y * width + (x - step)] === 0 &&
-            binary[y * width + (x + step)] === 0
+            binary[(y - s1) * width + x] === 0 &&
+            binary[(y + s1) * width + x] === 0 &&
+            binary[y * width + (x - s1)] === 0 &&
+            binary[y * width + (x + s1)] === 0 &&
+            binary[(y - s2) * width + x] === 1 &&
+            binary[(y + s2) * width + x] === 1 &&
+            binary[y * width + (x - s2)] === 1 &&
+            binary[y * width + (x + s2)] === 1
           ) {
             return { x, y };
           }
