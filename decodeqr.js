@@ -234,16 +234,23 @@ class DecodeQR {
           (x1 > 0 ? integral[y2 * width + (x1 - 1)] : 0) +
           (y1 > 0 && x1 > 0 ? integral[(y1 - 1) * width + (x1 - 1)] : 0);
 
-        binary[y * width + x] = gray[y * width + x] * count < sum * 0.90 ? 1 : 0;
+        const lum = gray[y * width + x];
+        if (lum < 75) {
+          binary[y * width + x] = 1;
+        } else if (lum > 200) {
+          binary[y * width + x] = 0;
+        } else {
+          binary[y * width + x] = lum * count < sum * 0.90 ? 1 : 0;
+        }
       }
     }
     return binary;
   }
-
-    /**
+  
+  /**
    * 4. 2-PASS 1:1:3:1:1 FINDER PATTERN SCANNER (ZXing / jsQR Refinement)
    * Scans horizontally, verifies vertically, then re-centers horizontally at the refined Y.
-   */
+  */
   locateFinderPatterns(binary, width, height) {
     const candidates = [];
     const skip = Math.max(1, Math.floor(height / 240));
