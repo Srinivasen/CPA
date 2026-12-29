@@ -161,6 +161,7 @@ class DecodeQR {
             .filter((v, idx, arr) => v >= 1 && v <= 14 && arr.indexOf(v) === idx);
 
           for (const v of candidateVersions) {
+            this.lastDebug = "";
             const dim = 21 + 4 * (v - 1);
             const matrix = this.extractModuleMatrix(binary, width, height, topLeft, topRight, bottomLeft, dim, v);
             if (!matrix) continue;
@@ -540,7 +541,7 @@ class DecodeQR {
    * Searches for the 5x5 Alignment Pattern (1-0-1-0-1 cross profile)
    */
   findAlignmentCenter(binary, width, height, estX, estY, modSize) {
-    const search = Math.ceil(modSize * 4);
+    const search = Math.ceil(modSize * 6);
     const s1 = Math.max(1, Math.round(modSize));
     const s2 = Math.max(2, Math.round(modSize * 2));
 
