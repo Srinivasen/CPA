@@ -820,7 +820,7 @@ class DecodeQR {
       const xi = this.GF_EXP[msg.length - 1 - pos];
       const xiInv = this.gfDiv(1, xi);
 
-      let errLocPrime = 1;
+      let errLocPrime = xi;
       for (const otherPos of errPos) {
         if (otherPos !== pos) {
           const xj = this.GF_EXP[msg.length - 1 - otherPos];
