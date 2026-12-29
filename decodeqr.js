@@ -17,7 +17,8 @@ class DecodeQR {
     this.GF_LOG = new Uint8Array(256);
     this.initGaloisField();
 
-    // Standard QR capacity table: [Version][EC_Level (0=M,1=L,2=H,3=Q)] -> [totalCodewords, ecCodewordsPerBlock, numBlocks]
+    // Standard QR capacity table (ISO/IEC 18004 Table 9): 
+    // [Version][EC_Level (0=M, 1=L, 2=H, 3=Q)] -> [totalCodewords, ecCodewordsPerBlock, numBlocks]
     this.VERSION_TABLE = {
       1:  [[26, 10, 1], [26, 7, 1], [26, 17, 1], [26, 13, 1]],
       2:  [[44, 16, 1], [44, 10, 1], [44, 28, 1], [44, 22, 1]],
