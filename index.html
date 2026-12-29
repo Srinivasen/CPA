@@ -62,10 +62,10 @@
     <div style="font-size:0.78rem; color:var(--muted); margin-bottom:6px;">
       Verifies Target's ECDSA signature over <code>PAIR-V1|id|signPub|ecdhPub</code> before trusting its ECDH key.
     </div>
-    <input type="tel" id="targetPhone" placeholder="Android Phone Number (e.g. +919876543210)" />
-    <textarea id="targetJsonInput" rows="3" placeholder='Paste Signed Target Bundle JSON: {"v":1,"id":"T95E...","signPub":"02...","ecdhPub":"03...","sig":"..."}'></textarea>
+    <input type="tel" id="targetPhone" aria-label="Target phone number" placeholder="Target Phone Number (e.g. +919876543210)" />
+    <textarea id="targetJsonInput" aria-label="Signed target bundle JSON" rows="3" placeholder='Paste Signed Target Bundle JSON: {"v":1,"id":"T95E...","signPub":"02...","ecdhPub":"03...","sig":"..."}'></textarea>
     <div class="grid2">
-      <button class="secondary" onclick="startQRScanner()">Scan Target QR</button>
+      <button id="scanBtn" class="secondary" onclick="startQRScanner()">Scan Target QR</button>
       <button onclick="savePairedTarget()">Verify &amp; Save Target</button>
     </div>
     <video id="qrVideo" playsinline></video>
@@ -85,6 +85,9 @@
   <div class="card">
     <h2>3. Non-Exportable CryptoKey Audit</h2>
     <pre id="auditLog">Checking...</pre>
+  </div>
+  <div class="card">
+    <h2>4. QR Decoder Self-Test</h2>
     <pre id="selfTestLog"></pre>
   </div>
 
@@ -682,6 +685,9 @@ function stopQRScanner() {
   }
   video.srcObject = null;
   video.style.display = "none";
+  const btn = document.getElementById("scanBtn");
+  btn.disabled = false;
+  btn.textContent = "Scan Target QR";
 }
 
 async function startQRScanner() {
@@ -694,9 +700,13 @@ async function startQRScanner() {
   const customDecoder = (typeof DecodeQR === "function") ? new DecodeQR() : null;
 
   if (!hasNative && !customDecoder) {
-    alert("QR decoder not loaded. Paste the Android Target JSON bundle directly into the box above.");
+    alert("QR decoder not loaded. Paste the Target JSON bundle directly into the box above.");
     return;
   }
+  
+  const btn = document.getElementById("scanBtn");   
+  btn.disabled = true;
+
   try {
     activeScanStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 1280 } }
@@ -704,6 +714,8 @@ async function startQRScanner() {
     video.srcObject = activeScanStream;
     video.style.display = "block";
     await video.play();
+    btn.disabled = false;
+    btn.textContent = "Stop Scanning";
 
     const detector = hasNative ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
     const canvas = document.createElement("canvas");
@@ -712,7 +724,7 @@ async function startQRScanner() {
 
     const scanLoop = async function(now) {
       if (!activeScanStream) return;
-      // Throttle to ~6 scans/sec so iPhone CPU doesn't bog down on 960x960 frames
+      // Throttle to ~6 scans/sec so the device CPU doesn't bog down on 960x960 frames
       if (now - lastScanTime > 160 && video.readyState === video.HAVE_ENOUGH_DATA) {
         lastScanTime = now;
         try {
@@ -762,6 +774,9 @@ async function startQRScanner() {
 }
 
 window.addEventListener("hashchange", processUrlCommand);
+document.addEventListener("visibilitychange", function() {
+  if (document.hidden) stopQRScanner();
+});
 
 async function copyWirePacket() {
   if (!lastGeneratedPacket) return;
