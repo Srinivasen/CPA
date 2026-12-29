@@ -1,4 +1,4 @@
-const CACHE_NAME = "careping-vault-v2.3.8";
+const CACHE_NAME = "careping-vault-v2.3.9";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
