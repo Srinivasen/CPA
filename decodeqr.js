@@ -167,7 +167,7 @@ class DecodeQR {
 
             const formatInfo = this.readFormatInfo(matrix, dim);
             if (!formatInfo) {
-              this.lastDebug = "v" + v + " format fail";
+              if (!this.lastDebug) this.lastDebug = "v" + v + " format fail";
               continue;
             }
 
@@ -565,7 +565,7 @@ class DecodeQR {
       7, 8,  5, 8,  4, 8,  3, 8,  2, 8,  1, 8,  0, 8
     ];
 
-    // Copy 2: Bottom-Left (col 8) + Top-Right (row 8) (15 coordinate pairs)
+    // Copy 2: Bottom-Left (col 8, 7 bits) + Top-Right (row 8, 8 bits) = 15 pairs (30 numbers)
     const c2 = [
       dim - 1, 8,  dim - 2, 8,  dim - 3, 8,  dim - 4, 8,  dim - 5, 8,  dim - 6, 8,  dim - 7, 8,
       8, dim - 8,  8, dim - 7,  8, dim - 6,  8, dim - 5,  8, dim - 4,  8, dim - 3,  8, dim - 2,  8, dim - 1
@@ -605,8 +605,14 @@ class DecodeQR {
 
     const m1 = matchBCH(c1);
     const m2 = matchBCH(c2);
-    if (m1 === -1 && m2 === -1) return null;
-    if (m1 !== -1 && m2 !== -1 && m1 !== m2) return null;
+    if (m1 === -1 && m2 === -1) {
+      this.lastDebug = "fmt miss dim=" + dim;
+      return null;
+    }
+    if (m1 !== -1 && m2 !== -1 && m1 !== m2) {
+      this.lastDebug = "fmt mismatch m1=" + m1 + " m2=" + m2;
+      return null;
+    }
 
     const bestMatch = m1 !== -1 ? m1 : m2;
     return {
