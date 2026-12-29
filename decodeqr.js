@@ -541,9 +541,11 @@ class DecodeQR {
    * Searches for the 5x5 Alignment Pattern (1-0-1-0-1 cross profile)
    */
   findAlignmentCenter(binary, width, height, estX, estY, modSize) {
-    const search = Math.ceil(modSize * 6);
+    const search = Math.ceil(modSize * 4);
     const s1 = Math.max(1, Math.round(modSize));
     const s2 = Math.max(2, Math.round(modSize * 2));
+    let best = null;
+    let bestDist = Infinity;
 
     for (let dy = -search; dy <= search; dy++) {
       for (let dx = -search; dx <= search; dx++) {
@@ -552,21 +554,35 @@ class DecodeQR {
         if (x > s2 && x < width - s2 && y > s2 && y < height - s2) {
           if (
             binary[y * width + x] === 1 &&
+            // 8 white ring pixels at radius s1
             binary[(y - s1) * width + x] === 0 &&
             binary[(y + s1) * width + x] === 0 &&
             binary[y * width + (x - s1)] === 0 &&
             binary[y * width + (x + s1)] === 0 &&
+            binary[(y - s1) * width + (x - s1)] === 0 &&
+            binary[(y - s1) * width + (x + s1)] === 0 &&
+            binary[(y + s1) * width + (x - s1)] === 0 &&
+            binary[(y + s1) * width + (x + s1)] === 0 &&
+            // 8 outer black border pixels at radius s2
             binary[(y - s2) * width + x] === 1 &&
             binary[(y + s2) * width + x] === 1 &&
             binary[y * width + (x - s2)] === 1 &&
-            binary[y * width + (x + s2)] === 1
+            binary[y * width + (x + s2)] === 1 &&
+            binary[(y - s2) * width + (x - s2)] === 1 &&
+            binary[(y - s2) * width + (x + s2)] === 1 &&
+            binary[(y + s2) * width + (x - s2)] === 1 &&
+            binary[(y + s2) * width + (x + s2)] === 1
           ) {
-            return { x, y };
+            const dist = dx * dx + dy * dy;
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = { x, y };
+            }
           }
         }
       }
     }
-    return null;
+    return best;
   }
 
     /**
