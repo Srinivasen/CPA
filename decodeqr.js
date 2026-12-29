@@ -492,19 +492,23 @@ class DecodeQR {
    * where (0,0)=TL(3.5,3.5), (1,0)=TR(dim-3.5,3.5), (1,1)=Align(dim-6.5,dim-6.5), (0,1)=BL(3.5,dim-3.5)
    */
   sampleWithInnerHomography(binary, width, height, dim, H, alignDist, span) {
-    // First map from QR module space (mx, my) to unit quad (u, v) where (1,1) is at (3.5 + alignDist)
+    // Source quad in normalized module space: (0,0), (1,0), (k,k), (0,1)
+    // Maps to unit square (0,0), (1,0), (1,1), (0,1) via inverse of computeHomography(0,0, 1,0, k,k, 0,1)
     const k = alignDist / span;
+    const g0 = (1 - k) / k; // Since dx3 = 1 - k, dy3 = 1 - k, det = k^2 -> g = h = (1 - k) / k
+    // Forward map from unit square (u,v) -> module space (mx,my) has g = h = (1 - k)/k, a = b = 1/k:
+    // mx = (u / k) / (g0*(u + v) + 1),  my = (v / k) / (g0*(u + v) + 1)
+    // Inverting that exact projective map gives (mx, my) -> (u, v):
     const matrix = Array.from({ length: dim }, () => new Uint8Array(dim));
 
     for (let r = 0; r < dim; r++) {
       const my = (r + 0.5 - 3.5) / span;
       for (let c = 0; c < dim; c++) {
         const mx = (c + 0.5 - 3.5) / span;
-        // Adjust projective parameter so (mx=1,my=0)->(1,0), (mx=0,my=1)->(0,1), (mx=k,my=k)->(1,1)
-        const denom = k + (1 - k) * (mx + my);
+        const denom = 1 - (1 - k) * (mx + my);
         if (Math.abs(denom) < 1e-6) continue;
-        const u = mx / denom;
-        const v = my / denom;
+        const u = (k * mx) / denom;
+        const v = (k * my) / denom;
 
         const w = H[6] * u + H[7] * v + 1;
         const px = Math.round((H[0] * u + H[1] * v + H[2]) / w);
@@ -516,6 +520,7 @@ class DecodeQR {
     }
     return matrix;
   }
+
 
   /**
    * Searches for the 5x5 Alignment Pattern (1-0-1-0-1 cross profile)
