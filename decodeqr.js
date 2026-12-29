@@ -175,7 +175,7 @@ class DecodeQR {
             const rawCodewords = this.readCodewords(matrix, dim, maskId, v);
             const correctedBytes = this.correctErrors(rawCodewords, v, ecLevel);
             if (!correctedBytes) {
-              this.lastDebug = "v" + v + " RS fail";
+              if (!this.lastDebug) this.lastDebug = "v" + v + " RS fail";
               continue;
             }
 
@@ -246,11 +246,11 @@ class DecodeQR {
     }
     return binary;
   }
-  
-  /**
+
+    /**
    * 4. 2-PASS 1:1:3:1:1 FINDER PATTERN SCANNER (ZXing / jsQR Refinement)
    * Scans horizontally, verifies vertically, then re-centers horizontally at the refined Y.
-  */
+   */
   locateFinderPatterns(binary, width, height) {
     const candidates = [];
     const skip = Math.max(1, Math.floor(height / 240));
@@ -766,7 +766,10 @@ class DecodeQR {
       msg.set(block.ec, block.data.length);
 
       const repaired = this.rsDecodeBlock(msg, block.ec.length);
-      if (!repaired) return null;
+      if (!repaired) {
+        this.lastDebug = "v" + version + " ec=" + ecLevel + " raw=" + rawCodewords.length + "/" + totalBytes;
+        return null;
+      }
 
       result.set(repaired.slice(0, block.data.length), outOffset);
       outOffset += block.data.length;
