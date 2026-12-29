@@ -85,6 +85,7 @@
   <div class="card">
     <h2>3. Non-Exportable CryptoKey Audit</h2>
     <pre id="auditLog">Checking...</pre>
+    <pre id="selfTestLog"></pre>
   </div>
 
 <script src="./qrcodegen.js"></script>
@@ -363,7 +364,7 @@ async function initIdentity() {
           cx.fillRect(0, 0, 500, 500);
           cx.drawImage(img, 40, 40, 420, 420);
           const testRes = new DecodeQR().decode(cx.getImageData(0, 0, 500, 500));
-          const auditEl = document.getElementById("auditLog");
+          const auditEl = document.getElementById("selfTestLog");
           if (testRes && testRes.text === bundleStr) {
             auditEl.textContent += "\n[PASS] DecodeQR Self-Test: v" + testRes.version + " decoded (" + testRes.text.length + " chars)";
           } else {
@@ -545,6 +546,9 @@ async function processUrlCommand() {
 
   try {
     const parsed = validateAndParseCommand(rawCmdParam);
+    if (!confirm("Create signed command " + parsed.cmdId + " for " + parsed.tgtId + "?")) {
+        throw new Error("Cancelled by user");
+    }
 
     await purgeExpiredRequestIds();
     if (await hasRecentRequestId(parsed.reqId)) {
