@@ -684,7 +684,6 @@ async function startQRScanner() {
             const codes = await detector.detect(video);
             if (codes.length > 0) rawValue = codes[0].rawValue;
           } else if (customDecoder) {
-            // Crop center square at 960x960 for sharp module resolution on dense V11/V12 QRs
             const minDim = Math.min(video.videoWidth, video.videoHeight);
             const sx = Math.floor((video.videoWidth - minDim) / 2);
             const sy = Math.floor((video.videoHeight - minDim) / 2);
@@ -695,7 +694,14 @@ async function startQRScanner() {
 
             const imgData = ctx.getImageData(0, 0, targetSize, targetSize);
             const result = customDecoder.decode(imgData);
-            if (result && result.text) rawValue = result.text;
+            if (result && result.text) {
+              document.getElementById("targetJsonInput").value = result.text.trim();
+              stopQRScanner();
+              return;
+            } else {
+              document.getElementById("targetJsonInput").placeholder =
+                "Scanning (" + targetSize + "px) | " + (customDecoder.lastDebug || "looking for QR...");
+            }
           }
 
           if (rawValue) {
