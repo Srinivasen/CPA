@@ -637,15 +637,14 @@ class DecodeQR {
       for (let j = 1; j < errLoc.length; j++) {
         delta ^= this.gfMul(errLoc[errLoc.length - 1 - j], synd[i - j]);
       }
-
       const nextOld = new Uint8Array(oldLoc.length + 1);
       nextOld.set(oldLoc);
       oldLoc = nextOld;
 
       if (delta !== 0) {
         if (oldLoc.length > errLoc.length) {
-          const newLoc = oldLoc.map((v) => this.gfMul(v, delta));
-          oldLoc = errLoc.map((v) => this.gfDiv(v, delta));
+          const newLoc = oldLoc.map(v => this.gfMul(v, delta));
+          oldLoc = errLoc.map(v => this.gfDiv(v, delta));
           errLoc = newLoc;
         }
         for (let j = 0; j < oldLoc.length; j++) {
@@ -655,10 +654,10 @@ class DecodeQR {
     }
 
     const numErrors = errLoc.length - 1;
-    if (numErrors * 2 > nsym) return null;
-
+    if (numErrors === 0 || numErrors * 2 > nsym) return null;
+    
     // 3. Chien Search to find exact byte positions damaged by logo/art
-    const errPos = new Array();
+    const errPos = [];
     for (let i = 0; i < msg.length; i++) {
       if (this.gfPolyEval(errLoc, this.GF_EXP[255 - i]) === 0) {
         errPos.push(msg.length - 1 - i);
@@ -683,10 +682,14 @@ class DecodeQR {
       }
 
       const y = this.gfPolyEval(errEval, xiInv);
-      const magnitude = this.gfDiv(this.gfMul(xi, y), errLocPrime);
+      const magnitude = this.gfDiv(y, errLocPrime);
       msg[pos] ^= magnitude;
     }
 
+    // Verify all syndromes are now 0 after repair
+    for (let i = 0; i < nsym; i++) {
+      if (this.gfPolyEval(msg, this.GF_EXP[i]) !== 0) return null;
+    }
     return msg;
   }
 
